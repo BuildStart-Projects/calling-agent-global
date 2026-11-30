@@ -10,6 +10,7 @@ import { PostCard } from "@/features/blog/PostCard";
 import { POSTS } from "@/features/blog/posts";
 import { cn } from "@/lib/utils";
 import { btn } from "./styles";
+import { Reveal } from "./ui";
 
 /** Renders nothing until real testimonials/logos are added to src/config/socialProof.ts. */
 export function SocialProof() {
@@ -53,7 +54,7 @@ export function BlogTeaser() {
           </Link>
         </div>
         <div className="mt-10 grid gap-4 md:grid-cols-3">
-          {latest.map((p) => <PostCard key={p.slug} post={p} />)}
+          {latest.map((p, i) => <Reveal key={p.slug} from="scale" delay={i * 120}><PostCard post={p} /></Reveal>)}
         </div>
       </div>
     </section>
@@ -66,15 +67,15 @@ export function Faq() {
   return (
     <section id="faq" aria-labelledby="faq-title" className="border-t border-neutral-200 bg-neutral-50/60">
       <div className="mx-auto grid max-w-[1200px] grid-cols-1 gap-10 px-5 py-20 sm:px-8 lg:grid-cols-[minmax(0,4fr)_minmax(0,8fr)] lg:gap-16 lg:py-28">
-        <div>
+        <Reveal from="left">
           <h2 id="faq-title" className="text-[28px] font-semibold leading-tight sm:text-[34px]">Questions</h2>
           <p className="mt-4 max-w-[36ch] text-[15px] leading-6 text-neutral-600">
             Something we didn't cover? Email{" "}
             <a href={`mailto:${COMPANY.email}`} className="font-medium text-neutral-900 underline decoration-neutral-300 underline-offset-4 hover:decoration-neutral-900">{COMPANY.email}</a>{" "}
             and we'll get back to you.
           </p>
-        </div>
-        <div className="divide-y divide-neutral-200 border-y border-neutral-200">
+        </Reveal>
+        <Reveal from="right" delay={100} className="divide-y divide-neutral-200 border-y border-neutral-200">
           {FAQ.map((f, i) => {
             const isOpen = open === i;
             const btnId = `${base}-q${i}`;
@@ -103,7 +104,7 @@ export function Faq() {
               </div>
             );
           })}
-        </div>
+        </Reveal>
       </div>
     </section>
   );
@@ -112,13 +113,13 @@ export function Faq() {
 export function FinalCta() {
   return (
     <section aria-labelledby="cta-title" className="bg-neutral-950 text-white">
-      <div className="mx-auto flex max-w-[1200px] flex-col gap-8 px-5 py-16 sm:px-8 md:flex-row md:items-center md:justify-between lg:py-20">
+      <Reveal from="scale" className="mx-auto flex max-w-[1200px] flex-col gap-8 px-5 py-16 sm:px-8 md:flex-row md:items-center md:justify-between lg:py-20">
         <div>
           <h2 id="cta-title" className="text-[30px] font-semibold leading-tight sm:text-[38px]">Never miss a WhatsApp call again</h2>
           <p className="mt-3 text-[15px] text-neutral-400">Live in {SETUP_TIME} · No Meta verification</p>
         </div>
         <Link to="/signup" className={cn(btn.onDark, btn.lg, "shrink-0")} data-cta="final-cta">Create your agent free</Link>
-      </div>
+      </Reveal>
     </section>
   );
 }

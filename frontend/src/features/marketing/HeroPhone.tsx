@@ -121,7 +121,15 @@ function CallLoop({ running, reduced }: { running: boolean; reduced: boolean }) 
       <p className="flex items-center justify-center gap-1 text-[11px] text-white/50"><Lock className="h-3 w-3" aria-hidden />End-to-end encrypted</p>
 
       <div className="mt-5 flex flex-col items-center px-5 text-center">
-        <div className="flex h-[72px] w-[72px] items-center justify-center rounded-full bg-[#2a3942] text-xl font-medium text-white/90">MF</div>
+        <div className="relative flex h-[72px] w-[72px] items-center justify-center">
+          {ringing && !reduced && (
+            <>
+              <span className="absolute inset-0 animate-ring-out rounded-full border border-white/30" aria-hidden />
+              <span className="absolute inset-0 animate-ring-out rounded-full border border-white/20 [animation-delay:0.9s]" aria-hidden />
+            </>
+          )}
+          <span className="relative flex h-full w-full items-center justify-center rounded-full bg-[#2a3942] text-xl font-medium text-white/90">MF</span>
+        </div>
         <p className="mt-3 text-[19px] font-medium">Maya Fernando</p>
         <p className="mt-1 text-[12px] text-white/55">+1 555-0142</p>
         <div className="mt-3 h-6">
@@ -129,7 +137,7 @@ function CallLoop({ running, reduced }: { running: boolean; reduced: boolean }) 
             <p className={cn("text-[13px] text-white/70", !reduced && "animate-pulse")}>WhatsApp voice call · Ringing…</p>
           ) : (
             <p className="inline-flex items-center gap-1.5 rounded-full bg-[#25d366]/15 px-2.5 py-1 text-[12px] font-medium text-[#6ee49a] animate-in fade-in duration-300">
-              <span className="h-1.5 w-1.5 rounded-full bg-[#25d366]" />AI agent answered · <span className="tabular">{clock}</span>
+              <VoiceBars active={step > 1 && step < CALL_FINAL && !reduced} />AI agent answered · <span className="tabular">{clock}</span>
             </p>
           )}
         </div>
@@ -166,6 +174,17 @@ function CallLoop({ running, reduced }: { running: boolean; reduced: boolean }) 
         )}
       </div>
     </div>
+  );
+}
+
+/** Little equaliser that moves while the call is live. */
+function VoiceBars({ active }: { active: boolean }) {
+  return (
+    <span className="flex h-3 items-center gap-[2px]" aria-hidden>
+      {[0, 1, 2, 3].map((i) => (
+        <span key={i} className={cn("h-3 w-[2px] origin-center rounded-full bg-[#25d366]", active ? "animate-eq" : "scale-y-50")} style={{ animationDelay: `${i * 120}ms` }} />
+      ))}
+    </span>
   );
 }
 

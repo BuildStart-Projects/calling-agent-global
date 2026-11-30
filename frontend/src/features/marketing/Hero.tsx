@@ -1,31 +1,81 @@
+import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
-import { Play, Scissors, Stethoscope, Store, Utensils, Wrench, GraduationCap } from "lucide-react";
+import { ArrowRight, CalendarCheck, FileText, Megaphone, Play, Scissors, Stethoscope, Store, Utensils, Wrench, GraduationCap } from "lucide-react";
 import { SETUP_TIME } from "@/config/marketing";
 import { cn } from "@/lib/utils";
 import { HeroPhone } from "./HeroPhone";
 import { btn } from "./styles";
 
+const d = (ms: number) => ({ animationDelay: `${ms}ms` });
+
 export function Hero() {
   return (
-    <section aria-labelledby="hero-title" className="mx-auto grid max-w-[1200px] grid-cols-1 items-center gap-14 px-5 pb-16 pt-10 sm:px-8 md:pt-16 lg:grid-cols-[minmax(0,1fr)_minmax(0,420px)] lg:gap-10 lg:pb-24 lg:pt-20">
-      <div className="max-w-[620px]">
-        <h1 id="hero-title" className="text-[40px] font-semibold leading-[1.06] text-neutral-950 sm:text-[52px] lg:text-[58px]">
-          An AI agent that picks up your WhatsApp calls
-        </h1>
-        <p className="mt-6 max-w-[56ch] text-[17px] leading-7 text-neutral-600 sm:text-lg sm:leading-8">
-          It answers voice calls and messages, books appointments, takes orders, and calls your customers back in bulk.
-          Scan a QR code to connect. No Meta verification, live in {SETUP_TIME}.
-        </p>
-        <div className="mt-8 flex flex-col gap-3 sm:flex-row">
-          <Link to="/signup" className={cn(btn.primary, btn.lg)} data-cta="hero-primary">Create your agent free</Link>
-          <a href="#demo" className={cn(btn.secondary, btn.lg)} data-cta="hero-secondary">
-            <Play className="h-4 w-4 fill-current" aria-hidden />Hear a real call
-          </a>
+    <section aria-labelledby="hero-title" className="relative overflow-hidden">
+      {/* Dotted backdrop that fades out toward the edges, plus a soft brand wash behind the phone. */}
+      <div aria-hidden className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle,#d4d4d4_1px,transparent_1.2px)] [background-size:22px_22px] [mask-image:radial-gradient(ellipse_70%_60%_at_60%_40%,#000_30%,transparent_75%)]" />
+      <div aria-hidden className="pointer-events-none absolute right-[-10%] top-[8%] hidden h-[620px] w-[620px] rounded-full bg-[radial-gradient(closest-side,rgba(31,154,51,0.14),rgba(31,154,51,0)_70%)] lg:block" />
+
+      <div className="relative mx-auto grid max-w-[1200px] grid-cols-1 items-center gap-14 px-5 pb-16 pt-10 sm:px-8 md:pt-16 lg:grid-cols-[minmax(0,1fr)_minmax(0,460px)] lg:gap-6 lg:pb-24 lg:pt-16">
+        <div className="max-w-[620px]">
+          <p className="intro inline-flex animate-intro-up items-center gap-2 rounded-full border border-neutral-200 bg-white/80 py-1 pl-2 pr-3.5 text-[13px] text-neutral-700 backdrop-blur" style={d(0)}>
+            <span className="relative flex h-5 w-5 items-center justify-center rounded-full bg-brand-50">
+              <span className="absolute h-2 w-2 animate-ring-out rounded-full bg-primary" />
+              <span className="relative h-2 w-2 rounded-full bg-primary" />
+            </span>
+            Answers WhatsApp voice calls, not just chats
+          </p>
+          <h1 id="hero-title" className="intro mt-6 animate-intro-rise text-[42px] font-semibold leading-[1.04] text-neutral-950 sm:text-[56px] lg:text-[64px]" style={d(80)}>
+            An AI agent that picks up your{" "}
+            <span className="relative inline-block whitespace-nowrap text-primary">
+              WhatsApp calls
+              <svg aria-hidden viewBox="0 0 300 14" preserveAspectRatio="none" className="absolute -bottom-1.5 left-0 h-3 w-full sm:-bottom-2">
+                <path d="M3 9 C 60 3, 140 2, 297 7" pathLength={1} fill="none" stroke="currentColor" strokeWidth="4" strokeLinecap="round" strokeDasharray="1" className="intro animate-draw opacity-40" />
+              </svg>
+            </span>
+          </h1>
+          <p className="intro mt-7 max-w-[54ch] animate-intro-rise text-[17px] leading-7 text-neutral-600 sm:text-lg sm:leading-8" style={d(180)}>
+            It answers voice calls and messages, books appointments, takes orders, and calls your customers back in bulk.
+            Scan a QR code to connect. No Meta verification, live in {SETUP_TIME}.
+          </p>
+          <div className="intro mt-8 flex animate-intro-up flex-col gap-3 sm:flex-row" style={d(280)}>
+            <Link to="/signup" className={cn(btn.primary, btn.lg, "group")} data-cta="hero-primary">
+              Create your agent free
+              <ArrowRight className="h-4 w-4 transition-transform duration-200 group-hover:translate-x-0.5" aria-hidden />
+            </Link>
+            <a href="#demo" className={cn(btn.secondary, btn.lg)} data-cta="hero-secondary">
+              <Play className="h-4 w-4 fill-current" aria-hidden />Hear a real call
+            </a>
+          </div>
+          <p className="intro mt-5 animate-intro-up text-sm text-neutral-500" style={d(360)}>Free plan · No card · Works with your current WhatsApp number</p>
         </div>
-        <p className="mt-5 text-sm text-neutral-500">Free plan · No card · Works with your current WhatsApp number</p>
+
+        <div className="intro relative mx-auto animate-intro-pop" style={d(200)}>
+          <HeroPhone />
+          <FloatCard pos="-left-[150px] top-[300px]" float="animate-float-a" delay={700}>
+            <p className="flex items-center gap-2 text-[12.5px] font-medium text-neutral-950"><Megaphone className="h-3.5 w-3.5 text-primary" aria-hidden />Win-back campaign</p>
+            <p className="mt-1 text-[12px] text-neutral-500"><span className="tabular text-neutral-900">64</span> of 100 called · 18 booked</p>
+            <div className="mt-2 h-1.5 w-40 overflow-hidden rounded-full bg-neutral-100"><div className="h-full w-[64%] rounded-full bg-primary" /></div>
+          </FloatCard>
+          <FloatCard pos="-right-[64px] top-[110px]" float="animate-float-b" delay={950}>
+            <p className="flex items-center gap-2 text-[12.5px] font-medium text-neutral-950"><CalendarCheck className="h-3.5 w-3.5 text-primary" aria-hidden />New booking</p>
+            <p className="mt-0.5 text-[12px] text-neutral-500">Tue 3:00 PM · Haircut</p>
+          </FloatCard>
+          <FloatCard pos="-right-[90px] bottom-[190px]" float="animate-float-b" delay={1200}>
+            <p className="flex items-center gap-2 text-[12.5px] font-medium text-neutral-950"><FileText className="h-3.5 w-3.5 text-neutral-500" aria-hidden />Call summary saved</p>
+            <p className="mt-0.5 text-[12px] text-neutral-500">1:52 · recorded & transcribed</p>
+          </FloatCard>
+        </div>
       </div>
-      <HeroPhone />
     </section>
+  );
+}
+
+/** Small product card floating beside the phone (wide screens only). */
+function FloatCard({ pos, float, delay, children }: { pos: string; float: string; delay: number; children: ReactNode }) {
+  return (
+    <div className={cn("intro absolute z-10 hidden animate-intro-pop xl:block", pos)} style={{ animationDelay: `${delay}ms` }}>
+      <div className={cn("rounded-m-md border border-neutral-200 bg-white/95 px-3.5 py-3 shadow-mock backdrop-blur", float)}>{children}</div>
+    </div>
   );
 }
 

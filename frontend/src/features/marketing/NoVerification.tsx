@@ -13,16 +13,16 @@ const API_ROUTE = [
 export function NoVerification() {
   return (
     <section aria-labelledby="noverify-title" className="mx-auto max-w-[1200px] px-5 py-20 sm:px-8 lg:py-28">
-      <div className="max-w-[640px]">
+      <Reveal className="max-w-[640px]">
         <h2 id="noverify-title" className="text-[30px] font-semibold leading-tight sm:text-[40px]">No Meta verification. No approval queue.</h2>
         <p className="mt-5 text-[17px] leading-7 text-neutral-600">
           If you've looked into putting an assistant on WhatsApp before, you've probably met the WhatsApp Business API and its
           paperwork. BuildStart connects another way: with the same QR code you scan to use WhatsApp Web.
         </p>
-      </div>
+      </Reveal>
 
       <div className="mt-12 grid grid-cols-1 gap-4 md:grid-cols-2">
-        <Reveal className="rounded-m-lg border border-neutral-200 bg-neutral-50 p-6 sm:p-8">
+        <Reveal from="left" className="rounded-m-lg border border-neutral-200 bg-neutral-50 p-6 sm:p-8">
           <h3 className="text-[15px] font-medium text-neutral-500">The usual WhatsApp Business API route</h3>
           <ol className="mt-6">
             {API_ROUTE.map((step, i) => (
@@ -43,7 +43,7 @@ export function NoVerification() {
           </ol>
         </Reveal>
 
-        <Reveal delay={80} className="flex flex-col rounded-m-lg border border-neutral-900 bg-white p-6 sm:p-8">
+        <Reveal from="right" delay={120} className="flex flex-col rounded-m-lg border border-neutral-900 bg-white p-6 sm:p-8">
           <h3 className="text-[15px] font-medium text-neutral-950">BuildStart</h3>
           <ol className="mt-6 space-y-5 text-[15px] text-neutral-800">
             {["Open your dashboard", "Scan the QR code with WhatsApp on your phone", "Done. The agent is live on the number you already use"].map((step, i) => (

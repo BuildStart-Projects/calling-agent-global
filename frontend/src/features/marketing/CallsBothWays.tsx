@@ -196,7 +196,7 @@ export function CallsBothWays() {
     <section id="features" aria-labelledby="inbound-title" className="border-t border-neutral-200 bg-neutral-50/60">
       <div className="mx-auto max-w-[1200px] px-5 py-20 sm:px-8 lg:py-28">
         <div className="grid grid-cols-1 items-center gap-12 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)] lg:gap-16">
-          <div>
+          <Reveal from="left">
             <h2 id="inbound-title" className="text-[30px] font-semibold leading-tight sm:text-[40px]">Every WhatsApp call gets picked up</h2>
             <p className="mt-5 max-w-[52ch] text-[17px] leading-7 text-neutral-600">
               Day or night, the agent answers in a natural voice. Pick one of 30 voices and a default language. If the caller
@@ -210,13 +210,13 @@ export function CallsBothWays() {
               <PhoneIncoming className="h-3.5 w-3.5 text-primary" aria-hidden />
               Most WhatsApp bots only handle text. This one answers the phone.
             </p>
-          </div>
-          <Reveal><CallLog /></Reveal>
+          </Reveal>
+          <Reveal from="scale" delay={120}><CallLog /></Reveal>
         </div>
 
         <div id="campaigns" className="mt-24 grid grid-cols-1 scroll-mt-20 items-center gap-12 lg:mt-32 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)] lg:gap-16">
-          <Reveal className="order-2 lg:order-1"><CampaignBoard /></Reveal>
-          <div className="order-1 lg:order-2">
+          <Reveal from="scale" delay={120} className="order-2 lg:order-1"><CampaignBoard /></Reveal>
+          <Reveal from="right" className="order-1 lg:order-2">
             <h2 className="text-[30px] font-semibold leading-tight sm:text-[40px]">Then it calls your customers for you</h2>
             <p className="mt-5 max-w-[50ch] text-[17px] leading-7 text-neutral-600">
               Give it a list and it works through the calls on WhatsApp: booking people in, confirming appointments and asking old
@@ -234,7 +234,7 @@ export function CallsBothWays() {
               <li>Unanswered calls are retried, and anyone who opts out isn't called again.</li>
               <li>You watch progress live while the campaign runs.</li>
             </ul>
-          </div>
+          </Reveal>
         </div>
       </div>
     </section>

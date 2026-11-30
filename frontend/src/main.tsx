@@ -22,6 +22,7 @@ if (snapshot && window.location.pathname === "/") {
     if (swapped) return;
     swapped = true;
     snapshot.remove();
+    live.dataset.swapped = ""; // the snapshot already played the hero intro; don't replay it
     live.hidden = false;
   };
   window.addEventListener("bs:landing-ready", swap, { once: true });

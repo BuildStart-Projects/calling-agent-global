@@ -70,15 +70,15 @@ export function SetupTimeline() {
   return (
     <section id="how" aria-labelledby="how-title" className="border-y border-neutral-200 bg-neutral-50/60">
       <div className="mx-auto max-w-[1200px] px-5 py-20 sm:px-8 lg:py-28">
-        <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
+        <Reveal className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
           <h2 id="how-title" className="text-[30px] font-semibold leading-tight sm:text-[40px]">{SETUP_TIME_LABEL}, start to finish</h2>
           <p className="max-w-[44ch] text-[17px] leading-7 text-neutral-600">No scripts to write and no phone system to install. Three steps, then your agent is answering.</p>
-        </div>
+        </Reveal>
 
         <ol className="relative mt-14 grid grid-cols-1 gap-10 lg:grid-cols-4 lg:gap-6">
           <span className="absolute left-0 right-0 top-[11px] hidden h-px bg-neutral-300 lg:block" aria-hidden />
           {STEPS.map((s, i) => (
-            <Reveal as="li" key={s.title} delay={i * 70} className="relative pl-8 lg:pl-0">
+            <Reveal as="li" key={s.title} delay={i * 150} className="relative pl-8 lg:pl-0">
               {i < STEPS.length - 1 && <span className="absolute left-[11px] top-6 h-[calc(100%+16px)] w-px bg-neutral-300 lg:hidden" aria-hidden />}
               <div className="flex items-center gap-3">
                 <span className={cn("absolute left-0 top-0 h-[23px] w-[23px] rounded-full border-[5px] lg:relative", i === STEPS.length - 1 ? "border-brand-50 bg-primary" : "border-neutral-50 bg-neutral-900")} aria-hidden />

@@ -4,7 +4,7 @@ import { Reveal } from "./ui";
 
 function Tile({ title, body, children, className, delay }: { title: string; body: string; children?: ReactNode; className?: string; delay?: number }) {
   return (
-    <Reveal delay={delay} className={cn("flex flex-col rounded-m-lg border border-neutral-200 bg-white p-6", className)}>
+    <Reveal from="scale" delay={delay} className={cn("flex flex-col rounded-m-lg border border-neutral-200 bg-white p-6", className)}>
       <h3 className="text-[17px] font-medium text-neutral-950">{title}</h3>
       <p className="mt-2 max-w-[48ch] text-[15px] leading-6 text-neutral-600">{body}</p>
       {children && <div className="mt-6 flex flex-1 flex-col justify-end">{children}</div>}
@@ -91,23 +91,23 @@ function LeadUi() {
 export function FeatureBento() {
   return (
     <section aria-labelledby="more-title" className="mx-auto max-w-[1200px] px-5 py-20 sm:px-8 lg:py-28">
-      <h2 id="more-title" className="max-w-[20ch] text-[28px] font-semibold leading-tight sm:text-[34px]">What it does after it picks up</h2>
+      <Reveal><h2 id="more-title" className="max-w-[20ch] text-[28px] font-semibold leading-tight sm:text-[34px]">What it does after it picks up</h2></Reveal>
       <div className="mt-12 grid grid-cols-1 gap-4 md:grid-cols-6">
         <Tile className="md:col-span-4" title="Books appointments" body="It checks your real availability before offering a time, so two customers never get the same slot.">
           <BookingsUi />
         </Tile>
-        <Tile className="md:col-span-2" delay={60} title="Tells you when someone wants a person" body="You get a WhatsApp alert with the customer's details and a summary of the conversation, so you can take over.">
+        <Tile className="md:col-span-2" delay={120} title="Tells you when someone wants a person" body="You get a WhatsApp alert with the customer's details and a summary of the conversation, so you can take over.">
           <HandoffUi />
         </Tile>
         <Tile className="md:col-span-2" title="Captures leads" body="Inquiries are qualified and land with you as a lead, with a summary of what the customer is after.">
           <LeadUi />
         </Tile>
-        <Tile className="md:col-span-4" delay={60} title="Takes orders" body="Items, totals and delivery fees add up correctly, and the customer gets your payment instructions.">
+        <Tile className="md:col-span-4" delay={120} title="Takes orders" body="Items, totals and delivery fees add up correctly, and the customer gets your payment instructions.">
           <OrderUi />
         </Tile>
         <Tile className="md:col-span-2" title="Speaks your customers' language" body="Set a default language. When a customer switches to another one, the agent follows." />
-        <Tile className="md:col-span-2" delay={60} title="Recordings and transcripts" body="Every call is recorded, transcribed and summarised, and you can search them later." />
-        <Tile className="md:col-span-2" delay={120} title="Replies to messages too" body="WhatsApp text messages get answers that use your prices, hours and policies." />
+        <Tile className="md:col-span-2" delay={120} title="Recordings and transcripts" body="Every call is recorded, transcribed and summarised, and you can search them later." />
+        <Tile className="md:col-span-2" delay={240} title="Replies to messages too" body="WhatsApp text messages get answers that use your prices, hours and policies." />
       </div>
     </section>
   );

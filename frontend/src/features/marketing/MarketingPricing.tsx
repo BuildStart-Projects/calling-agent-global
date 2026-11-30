@@ -8,6 +8,7 @@ import { usePublicPricing } from "@/features/billing/usePublicPricing";
 import { formatMoney } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { btn } from "./styles";
+import { Reveal } from "./ui";
 
 // TODO(founder): replace with the exact conversion (e.g. "1 credit ≈ X call minutes or Y message replies"). Don't guess.
 const CREDIT_EXPLAINER = "Credits are how usage is counted. Calls, messages and other AI work use credits, and your Usage page shows how many each agent used.";
@@ -28,10 +29,10 @@ export function MarketingPricing() {
 
   return (
     <section id="pricing" aria-labelledby="pricing-title" className="mx-auto max-w-[1200px] px-5 py-20 sm:px-8 lg:py-28">
-      <div className="mx-auto max-w-[720px] text-center">
+      <Reveal className="mx-auto max-w-[720px] text-center">
         <h2 id="pricing-title" className="text-[30px] font-semibold leading-tight sm:text-[40px]">Start free. Upgrade when you're busy.</h2>
         <p className="mt-4 text-[17px] leading-7 text-neutral-600">Monthly plans with credits included. Cancel anytime.</p>
-      </div>
+      </Reveal>
 
       {/* Reserve the loaded height per breakpoint so the page below doesn't shift when plans arrive. */}
       <div className="mt-14 min-h-[1720px] md:min-h-[770px] lg:min-h-[666px] xl:min-h-[620px]">
@@ -44,10 +45,10 @@ export function MarketingPricing() {
         ) : (
           <TooltipProvider delayDuration={150}>
             <div className="grid gap-4 md:grid-cols-3">
-              {data.plans.map((plan) => {
+              {data.plans.map((plan, i) => {
                 const featured = Boolean(plan.badge);
                 return (
-                  <div key={plan.id} className={cn("relative flex flex-col rounded-m-lg border bg-white p-6 sm:p-7", featured ? "border-neutral-900" : "border-neutral-200")}>
+                  <Reveal key={plan.id} from="scale" delay={i * 120} className={cn("relative flex flex-col rounded-m-lg border bg-white p-6 transition-shadow duration-300 hover:shadow-mock sm:p-7", featured ? "border-neutral-900" : "border-neutral-200")}>
                     <div className="flex items-center justify-between gap-3">
                       <h3 className="text-[17px] font-medium text-neutral-950">{plan.name}</h3>
                       {plan.badge && <span className="rounded-full bg-neutral-100 px-2.5 py-0.5 text-[12px] font-medium text-neutral-700">{plan.badge}</span>}
@@ -88,7 +89,7 @@ export function MarketingPricing() {
                     >
                       {plan.cta_label ?? (plan.price_minor === 0 ? "Start free" : `Get ${plan.name}`)}
                     </Link>
-                  </div>
+                  </Reveal>
                 );
               })}
             </div>

@@ -13,14 +13,21 @@ export function SectionLink({ hash, className, children, onClick, ...rest }: { h
 }
 
 /** Fades content in once when it scrolls into view (CSS transition; reduced motion makes it instant). */
-export function Reveal({ children, className, delay = 0, as: Tag = "div" }: { children: ReactNode; className?: string; delay?: number; as?: "div" | "li" }) {
+const HIDDEN = {
+  up: "translate-y-10 opacity-0",
+  left: "-translate-x-10 opacity-0",
+  right: "translate-x-10 opacity-0",
+  scale: "translate-y-6 scale-[0.96] opacity-0",
+} as const;
+
+export function Reveal({ children, className, delay = 0, as: Tag = "div", from = "up" }: { children: ReactNode; className?: string; delay?: number; as?: "div" | "li"; from?: keyof typeof HIDDEN }) {
   const ref = useRef<HTMLDivElement & HTMLLIElement>(null);
   // Visible in the build-time snapshot (no JS there); hidden until in view once the live app renders.
   const [shown, setShown] = useState(typeof window === "undefined");
   useEffect(() => {
     const el = ref.current;
     if (!el || typeof IntersectionObserver === "undefined") { setShown(true); return; }
-    const io = new IntersectionObserver(([e]) => { if (e.isIntersecting) { setShown(true); io.disconnect(); } }, { rootMargin: "0px 0px -60px 0px" });
+    const io = new IntersectionObserver(([e]) => { if (e.isIntersecting) { setShown(true); io.disconnect(); } }, { rootMargin: "0px 0px -80px 0px" });
     io.observe(el);
     return () => io.disconnect();
   }, []);
@@ -28,7 +35,7 @@ export function Reveal({ children, className, delay = 0, as: Tag = "div" }: { ch
     <Tag
       ref={ref}
       style={delay ? { transitionDelay: `${delay}ms` } : undefined}
-      className={cn("transition-[opacity,transform] duration-300 ease-out", shown ? "translate-y-0 opacity-100" : "translate-y-2 opacity-0", className)}
+      className={cn("transition-[opacity,transform] duration-700 [transition-timing-function:cubic-bezier(0.22,1,0.36,1)] will-change-transform", shown ? "translate-x-0 translate-y-0 scale-100 opacity-100" : HIDDEN[from], className)}
     >
       {children}
     </Tag>

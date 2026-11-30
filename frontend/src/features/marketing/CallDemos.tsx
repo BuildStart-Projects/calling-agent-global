@@ -12,7 +12,7 @@ export function CallDemos() {
   return (
     <section id="demo" aria-labelledby="demo-title" className="mx-auto max-w-[1200px] px-5 py-20 sm:px-8 lg:py-28">
       <div className="grid grid-cols-1 gap-12 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)] lg:gap-16">
-        <div className="lg:pt-2">
+        <Reveal from="left" className="lg:pt-2">
           <h2 id="demo-title" className="text-[30px] font-semibold leading-tight sm:text-[36px]">Listen to it work</h2>
           <p className="mt-4 max-w-[46ch] text-[17px] leading-7 text-neutral-600">
             Three short calls. A customer books a haircut, another orders dinner for delivery, and in the last one the agent
@@ -21,10 +21,10 @@ export function CallDemos() {
           <p className="mt-4 max-w-[46ch] text-[15px] leading-7 text-neutral-500">
             Open a transcript to read along. After each call you get the recording, the transcript and a short summary in your dashboard.
           </p>
-        </div>
+        </Reveal>
         <ul className="flex flex-col gap-3">
           {DEMO_CALLS.map((c, i) => (
-            <Reveal as="li" key={c.id} delay={i * 60}>
+            <Reveal as="li" key={c.id} from="right" delay={i * 120}>
               <AudioPlayer call={c} active={active === c.id} onPlay={() => setActive(c.id)} />
             </Reveal>
           ))}
