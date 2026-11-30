@@ -7,7 +7,7 @@ import { FAQ } from "@/config/faq";
 import { SETUP_TIME } from "@/config/marketing";
 import { CUSTOMER_LOGOS, TESTIMONIALS } from "@/config/socialProof";
 import { PostCard } from "@/features/blog/PostCard";
-import { POSTS } from "@/features/blog/posts";
+import { useBlogPosts } from "@/features/blog/posts";
 import { cn } from "@/lib/utils";
 import { btn } from "./styles";
 import { Reveal } from "./ui";
@@ -42,7 +42,7 @@ export function SocialProof() {
 
 /** Three latest published posts. Hidden when there are none. */
 export function BlogTeaser() {
-  const latest = POSTS.slice(0, 3);
+  const latest = useBlogPosts().slice(0, 3);
   if (!latest.length) return null;
   return (
     <section aria-labelledby="blog-title" className="border-t border-neutral-200">

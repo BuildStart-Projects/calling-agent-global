@@ -9,11 +9,7 @@
       "destination": "/blog/index.html"
     },
     {
-      "source": "/blog/:slug((?!rss\\.xml$)[^/.]+)",
-      "destination": "/blog/:slug/index.html"
-    },
-    {
-      "source": "/((?!assets/|brand/|audio/|blog|favicon|robots.txt|sitemap.xml).*)",
+      "source": "/((?!assets/|brand/|audio/|favicon|robots.txt|sitemap.xml|blog/rss.xml).*)",
       "destination": "/index.html"
     }
   ],

@@ -2,7 +2,7 @@ import { Link, useSearchParams } from "react-router-dom";
 import { Rss } from "lucide-react";
 import { BLOG_META, blogJsonLd } from "@/config/seo";
 import { PostCard } from "@/features/blog/PostCard";
-import { ALL_TAGS, POSTS } from "@/features/blog/posts";
+import { tagsOf, useBlogPosts } from "@/features/blog/posts";
 import { MarketingShell } from "@/features/marketing/Shell";
 import { siteOrigin, usePageMeta } from "@/features/marketing/usePageMeta";
 import { cn } from "@/lib/utils";
@@ -12,6 +12,8 @@ const PER_PAGE = 12;
 export default function BlogIndexPage() {
   const [params] = useSearchParams();
   const tag = params.get("tag");
+  const POSTS = useBlogPosts();
+  const ALL_TAGS = tagsOf(POSTS);
   const filtered = tag ? POSTS.filter((p) => p.tags.includes(tag)) : POSTS;
   const pages = Math.max(1, Math.ceil(filtered.length / PER_PAGE));
   const page = Math.min(pages, Math.max(1, Number(params.get("page")) || 1));

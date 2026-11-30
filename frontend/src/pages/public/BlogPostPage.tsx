@@ -4,8 +4,8 @@ import { ArrowLeft } from "lucide-react";
 import { SETUP_TIME } from "@/config/marketing";
 import { postJsonLd } from "@/config/seo";
 import { PostCard } from "@/features/blog/PostCard";
-import { findPost, formatPostDate, loadPost, relatedPosts } from "@/features/blog/posts";
-import type { Post } from "@/features/blog/types";
+import { formatPostDate, loadPost, relatedPosts, useBlogPosts } from "@/features/blog/posts";
+import type { Post, PostMeta } from "@/features/blog/types";
 import { MarketingShell } from "@/features/marketing/Shell";
 import { btn } from "@/features/marketing/styles";
 import { siteOrigin, usePageMeta } from "@/features/marketing/usePageMeta";
@@ -13,7 +13,7 @@ import { cn } from "@/lib/utils";
 
 export default function BlogPostPage() {
   const { slug = "" } = useParams();
-  const meta = findPost(slug);
+  const posts = useBlogPosts();
   const [post, setPost] = useState<Post | null>(null);
   const [failed, setFailed] = useState(false);
 
@@ -25,13 +25,16 @@ export default function BlogPostPage() {
     return () => { alive = false; };
   }, [slug]);
 
+  // The list gives instant metadata; the loaded post is the source of truth (covers posts newer than the list).
+  const meta: PostMeta | undefined = post ?? posts.find((p) => p.slug === slug);
+
   usePageMeta(
     meta
       ? { title: `${meta.title} · BuildStart`, description: meta.description, ogTitle: meta.title, path: `/blog/${meta.slug}`, image: meta.cover, type: "article", jsonLd: postJsonLd(siteOrigin(), meta) }
-      : { title: "Post not found · BuildStart", description: "This post doesn't exist or has moved.", path: `/blog/${slug}` },
+      : { title: failed ? "Post not found · BuildStart" : "Blog · BuildStart", description: "Practical guides on WhatsApp calls, messages and call campaigns for small businesses.", path: `/blog/${slug}` },
   );
 
-  if (!meta || failed) {
+  if (failed) {
     return (
       <MarketingShell>
         <div className="mx-auto max-w-[720px] px-5 py-28 text-center sm:px-8">
@@ -43,7 +46,19 @@ export default function BlogPostPage() {
     );
   }
 
-  const related = relatedPosts(meta);
+  if (!meta) {
+    return (
+      <MarketingShell>
+        <div className="mx-auto max-w-[760px] space-y-4 px-5 py-24 sm:px-8" aria-busy="true" aria-label="Loading post">
+          <div className="h-10 w-3/4 animate-pulse rounded bg-neutral-100" />
+          <div className="h-5 w-full animate-pulse rounded bg-neutral-100" />
+          <div className="h-5 w-2/3 animate-pulse rounded bg-neutral-100" />
+        </div>
+      </MarketingShell>
+    );
+  }
+
+  const related = relatedPosts(posts, meta);
   const showToc = (post?.toc.filter((t) => t.depth === 2).length ?? 0) >= 4;
 
   return (
@@ -64,7 +79,7 @@ export default function BlogPostPage() {
           </p>
         </header>
 
-        {meta.cover && <img src={meta.cover} alt="" width={1200} height={630} className="mt-10 aspect-[40/21] w-full max-w-[960px] rounded-m-lg border border-neutral-200 object-cover" />}
+        {meta.cover && <img src={meta.cover} alt={meta.coverAlt ?? ""} width={meta.coverWidth ?? 1200} height={meta.coverHeight ?? 630} className="mt-10 aspect-[40/21] w-full max-w-[960px] rounded-m-lg border border-neutral-200 object-cover" />}
 
         <div className={cn("mt-12 grid gap-12", showToc && "lg:grid-cols-[minmax(0,1fr)_220px]")}>
           <div className="min-w-0">

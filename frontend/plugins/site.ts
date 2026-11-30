@@ -7,10 +7,10 @@
 import fs from "node:fs";
 import path from "node:path";
 import { Marked, type Tokens } from "marked";
-import type { Plugin } from "vite";
+import { loadEnv, type Plugin } from "vite";
 import { DEFAULT_SITE_URL, SITE_META } from "../src/config/marketing";
 import { BLOG_META, absUrl as abs, blogJsonLd, homeJsonLd, postJsonLd } from "../src/config/seo";
-import type { PostMeta, TocEntry } from "../src/features/blog/types";
+import { REMOTE_META_COLUMNS, remoteToMeta, type PostMeta, type RemotePostRow, type TocEntry } from "../src/features/blog/types";
 
 const BLOG_DIR = path.resolve(__dirname, "../content/blog");
 const STATIC_PAGES = ["/", "/blog", "/terms", "/privacy"];
@@ -214,6 +214,27 @@ const mdxLoader = (stripDrafts: () => boolean): Plugin => ({
 });
 
 /** Renders the landing page to HTML with Vite's SSR loader (same aliases, plugins and env as the app). */
+/** Published posts from the blog API (public.blog_posts) at build time. Empty on any failure (e.g. before the migration). */
+async function fetchApiPosts(root: string, mode: string, warn: (m: string) => void): Promise<PostMeta[]> {
+  const env = loadEnv(mode, root, "VITE_");
+  const url = env.VITE_SUPABASE_URL, key = env.VITE_SUPABASE_ANON_KEY;
+  if (!url || !key) return [];
+  try {
+    const res = await fetch(`${url.replace(/\/$/, "")}/rest/v1/blog_posts?select=${REMOTE_META_COLUMNS}&order=published_at.desc&limit=500`, {
+      headers: { apikey: key, Authorization: `Bearer ${key}` },
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (!res.ok) { warn(`blog API posts skipped (HTTP ${res.status})`); return []; }
+    return ((await res.json()) as RemotePostRow[]).map(remoteToMeta);
+  } catch (e) {
+    warn(`blog API posts skipped: ${String(e)}`);
+    return [];
+  }
+}
+
+/** Inline script that hands build-time API posts to the client (src/features/blog/posts.ts). */
+const embedPosts = (posts: PostMeta[]) => `<script>window.__BLOG_POSTS__=${JSON.stringify(posts).replace(/</g, "\\u003c")}</script>`;
+
 async function prerenderLanding(root: string, mode: string, loader: Plugin): Promise<string> {
   const { createServer } = await import("vite");
   const server = await createServer({
@@ -268,7 +289,10 @@ export function site(siteUrl: string): Plugin[] {
     apply: "build",
     configResolved(c) { mode = c.mode; root = c.root; },
     async generateBundle(_opts, bundle) {
-      const posts = published().map((p) => p.meta);
+      const filePosts = published().map((p) => p.meta);
+      const apiPosts = await fetchApiPosts(root, mode, (m) => this.warn(m));
+      const fileSlugs = new Set(filePosts.map((p) => p.slug));
+      const posts = [...filePosts, ...apiPosts.filter((p) => !fileSlugs.has(p.slug))].sort((a, b) => b.date.localeCompare(a.date));
       const today = new Date().toISOString().slice(0, 10);
       const urls = [
         ...STATIC_PAGES.map((p) => ({ loc: `${siteUrl}${p}`, lastmod: today, priority: p === "/" ? "1.0" : p === "/blog" ? "0.7" : "0.3" })),
@@ -281,7 +305,8 @@ export function site(siteUrl: string): Plugin[] {
       // Per-page HTML shells: same app, page-specific <head>. Runs after Vite has emitted index.html.
       const index = bundle["index.html"];
       if (!index || index.type !== "asset") return;
-      const shell = String(index.source);
+      // API posts ride along in every page so lists render instantly without an extra request.
+      const shell = String(index.source).replace("</head>", `  ${embedPosts(apiPosts)}\n  </head>`);
       const block = new RegExp(`${HEAD_START}[\\s\\S]*?${HEAD_END}`);
       const withHead = (tags: string) => shell.replace(block, `${HEAD_START}\n    ${tags}\n    ${HEAD_END}`);
       this.emitFile({ type: "asset", fileName: "blog/index.html", source: withHead(blogIndexHead(siteUrl, rssLink)) });
@@ -289,9 +314,11 @@ export function site(siteUrl: string): Plugin[] {
 
       // Landing page snapshot inside index.html so "/" paints before JavaScript (src/prerender.tsx, src/main.tsx).
       try {
+        (globalThis as { __BLOG_POSTS__?: PostMeta[] }).__BLOG_POSTS__ = apiPosts;
         const html = await prerenderLanding(root, mode, mdxLoader(() => true));
         index.source = shell.replace('<div id="root"></div>', `<div id="root"><div data-prerendered>${html}</div></div>`);
       } catch (e) {
+        index.source = shell;
         this.warn(`landing prerender skipped: ${String(e)}`);
       }
     },
