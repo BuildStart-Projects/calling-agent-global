@@ -11,6 +11,12 @@ function key() {
   return k;
 }
 
+/** Never start a payment unless the webhook (the only place credits are granted) can be verified. */
+export function assertPaymentsReady() {
+  key();
+  if (!Deno.env.get("STRIPE_WEBHOOK_SECRET")) throw new HttpError(503, "billing_unavailable", "Payments aren't set up yet. Please try again later.");
+}
+
 /** Flattens nested objects/arrays into Stripe's bracket form encoding. */
 export function formEncode(obj: Record<string, unknown>, prefix = "", out = new URLSearchParams()): URLSearchParams {
   for (const [k, v] of Object.entries(obj)) {

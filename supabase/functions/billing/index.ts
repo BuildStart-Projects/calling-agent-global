@@ -3,7 +3,7 @@
 import { z } from "npm:zod@3.25.76";
 import { serveHandler, HttpError, json, readJson } from "../_shared/http.ts";
 import { requireUser, serviceClient } from "../_shared/supabase.ts";
-import { appUrl, ensureCustomer, ensurePrice, stripe } from "../_shared/stripe.ts";
+import { appUrl, assertPaymentsReady, ensureCustomer, ensurePrice, stripe } from "../_shared/stripe.ts";
 
 const Body = z.discriminatedUnion("action", [
   z.object({ action: z.literal("change_plan"), plan_id: z.string().uuid() }),
@@ -16,6 +16,7 @@ const Body = z.discriminatedUnion("action", [
 serveHandler("billing", async (req) => {
   const body = Body.parse(await readJson(req));
   const user = await requireUser(req);
+  assertPaymentsReady();
   const db = serviceClient();
   const { data: m } = await db.from("workspace_members").select("role, workspace:workspaces(*)").eq("user_id", user.id).in("role", ["owner", "admin"]).limit(1).maybeSingle();
   if (!m?.workspace) throw new HttpError(403, "forbidden", "Only the workspace owner or an admin can manage billing.");

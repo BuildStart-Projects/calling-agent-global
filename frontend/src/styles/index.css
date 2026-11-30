@@ -111,6 +111,17 @@
   }
 }
 
+/* Marketing pages (landing + blog): one family, tighter headline tracking. */
+@layer components {
+  .marketing h1, .marketing h2, .marketing h3, .marketing h4 { @apply font-sans; letter-spacing: -0.022em; }
+  .marketing h1 { letter-spacing: -0.03em; }
+  .marketing :focus-visible { outline: 2px solid hsl(var(--brand-600)); outline-offset: 2px; border-radius: 6px; }
+  .marketing section[id] { scroll-margin-top: 80px; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  html:has(.marketing) { scroll-behavior: smooth; }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
 }

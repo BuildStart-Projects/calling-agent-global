@@ -5,12 +5,15 @@ import { ThemeProvider } from "next-themes";
 import { Toaster } from "@/components/ui/sonner";
 import { AuthProvider } from "@/features/auth/AuthProvider";
 import { RedirectIfAuthed, RequireAdmin, RequireAuth } from "@/features/auth/guards";
-import { AppLayout } from "@/app/layouts/AppLayout";
 import { FullPageSpinner } from "@/components/common/FullPageSpinner";
 import { AppErrorBoundary } from "@/components/common/AppErrorBoundary";
 
 const LandingPage = lazy(() => import("@/pages/public/LandingPage"));
+// Lazy so the marketing pages don't download the app shell (and framer-motion) up front.
+const AppLayout = lazy(() => import("@/app/layouts/AppLayout").then((m) => ({ default: m.AppLayout })));
 const LegalPage = lazy(() => import("@/pages/public/LegalPage"));
+const BlogIndexPage = lazy(() => import("@/pages/public/BlogIndexPage"));
+const BlogPostPage = lazy(() => import("@/pages/public/BlogPostPage"));
 const LoginPage = lazy(() => import("@/pages/auth/LoginPage"));
 const SignupPage = lazy(() => import("@/pages/auth/SignupPage"));
 const ForgotPasswordPage = lazy(() => import("@/pages/auth/ForgotPasswordPage"));
@@ -77,6 +80,8 @@ export default function App() {
                 <Route path="/" element={<LandingPage />} />
                 <Route path="/terms" element={<LegalPage kind="terms" />} />
                 <Route path="/privacy" element={<LegalPage kind="privacy" />} />
+                <Route path="/blog" element={<BlogIndexPage />} />
+                <Route path="/blog/:slug" element={<BlogPostPage />} />
                 <Route path="/auth/callback" element={<AuthCallbackPage />} />
                 <Route path="/reset-password" element={<ResetPasswordPage />} />
                 <Route element={<RedirectIfAuthed />}>

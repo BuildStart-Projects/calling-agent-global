@@ -160,7 +160,7 @@ function AudienceStep({ c, targets }: { c: Campaign; targets: Array<{ id: string
         <div className="surface p-4">
           <Label htmlFor="paste" className="font-medium">Paste numbers</Label>
           <Textarea id="paste" rows={2} className="mt-2 text-sm" value={paste} onChange={(e) => setPaste(e.target.value)} placeholder="+94 77 123 4567, Nimali" />
-          <Button size="sm" className="mt-2" disabled={!paste.trim() || busy} onClick={() => { const r = fromText(paste, workspace?.country ?? null); r.rows.length ? commit(r.rows, "pasted") : toast.error("No mobile numbers found."); }}>Add</Button>
+          <Button size="sm" className="mt-2" disabled={!paste.trim() || busy} onClick={() => { const r = fromText(paste, workspace?.country ?? null); if (r.rows.length) commit(r.rows, "pasted"); else toast.error("No mobile numbers found."); }}>Add</Button>
         </div>
       </div>
       <input ref={fileRef} type="file" accept={IMPORT_ACCEPT} hidden onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) onFile(f); }} />
@@ -222,7 +222,7 @@ function ContactsPicker({ campaignId, onClose, onAdded }: { campaignId: string; 
           <button className="mt-2 text-xs text-brand-700 hover:underline dark:text-brand-300" onClick={() => setSel(new Set(rows.map((r) => r.id)))}>Select all {rows.length}</button></div>
         <ul className="flex-1 overflow-y-auto">{rows.map((r) => (
           <li key={r.id}><label className="flex cursor-pointer items-center gap-3 border-b px-4 py-2.5 text-sm">
-            <Checkbox checked={sel.has(r.id)} onCheckedChange={(v) => { const n = new Set(sel); v ? n.add(r.id) : n.delete(r.id); setSel(n); }} />
+            <Checkbox checked={sel.has(r.id)} onCheckedChange={(v) => { const n = new Set(sel); if (v) n.add(r.id); else n.delete(r.id); setSel(n); }} />
             <span className="flex-1 truncate">{r.name ?? r.push_name ?? "—"}</span><span className="tabular text-muted-foreground">{r.phone_e164}</span></label></li>))}
           {!rows.length && <li className="p-6 text-center text-sm text-muted-foreground">No contacts yet.</li>}</ul>
         <div className="flex justify-end gap-2 border-t p-3"><Button variant="ghost" onClick={onClose}>Cancel</Button><Button disabled={!sel.size || busy} onClick={add}>{busy && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}Add {sel.size}</Button></div>

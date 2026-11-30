@@ -8,4 +8,26 @@ window.addEventListener("vite:preloadError", (event) => {
   if (reloadForNewBuild()) event.preventDefault();
 });
 
-createRoot(document.getElementById("root")!).render(<App />);
+const root = document.getElementById("root")!;
+const snapshot = root.querySelector<HTMLElement>("[data-prerendered]");
+
+if (snapshot && window.location.pathname === "/") {
+  // index.html carries a build-time snapshot of the landing page so it paints before JS runs. Render the live
+  // app in a hidden container and swap it in once the landing page has mounted (or after a safety timeout).
+  const live = document.createElement("div");
+  live.hidden = true;
+  root.appendChild(live);
+  let swapped = false;
+  const swap = () => {
+    if (swapped) return;
+    swapped = true;
+    snapshot.remove();
+    live.hidden = false;
+  };
+  window.addEventListener("bs:landing-ready", swap, { once: true });
+  window.setTimeout(swap, 10_000);
+  createRoot(live).render(<App />);
+} else {
+  snapshot?.remove();
+  createRoot(root).render(<App />);
+}

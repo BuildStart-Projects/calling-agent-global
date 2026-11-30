@@ -26,15 +26,19 @@ serveHandler("stripe-webhook", async (req, { requestId }) => {
         if (o.mode === "payment" && o.metadata?.kind === "topup" && o.payment_status === "paid") await onTopup(db, o);
         if (o.mode === "subscription" && o.subscription) await syncSubscription(db, await stripe("GET", `/subscriptions/${o.subscription}`), o.metadata?.workspace_id);
         break;
-      case "invoice.paid":
-        if (o.subscription) await onInvoicePaid(db, o);
+      case "invoice.paid": {
+        const inv = await subscriptionInvoice(o);
+        if (inv) await onInvoicePaid(db, inv);
         break;
-      case "invoice.payment_failed":
-        if (o.subscription) {
-          const ws = await workspaceFor(db, o.customer, o.subscription_details?.metadata?.workspace_id);
+      }
+      case "invoice.payment_failed": {
+        const inv = await subscriptionInvoice(o);
+        if (inv) {
+          const ws = await workspaceFor(db, inv.customer, inv.subscription_details?.metadata?.workspace_id);
           if (ws) await notify(db, ws, "billing", "⚠️ Payment failed", "We couldn't charge your card for your plan. Update your payment method to keep your monthly credits.", "/app/billing");
         }
         break;
+      }
       case "customer.subscription.created":
       case "customer.subscription.updated":
       case "customer.subscription.deleted":
@@ -58,6 +62,18 @@ serveHandler("stripe-webhook", async (req, { requestId }) => {
     throw e; // 500 → Stripe retries
   }
 });
+
+/**
+ * Returns the invoice in the shape this handler reads (subscription, subscription_details, payment_intent, lines[].price),
+ * or null for invoices that aren't for a subscription. Endpoints on newer API versions (2025-03-31 "basil" and later)
+ * nest these under `parent` and drop payment_intent, so we re-fetch the invoice with our pinned API version.
+ */
+async function subscriptionInvoice(o: Record<string, any>): Promise<Record<string, any> | null> {
+  if (typeof o.subscription === "string") return o;
+  if (!("parent" in o) || !o.parent?.subscription_details?.subscription) return null;
+  const inv = await stripe("GET", `/invoices/${o.id}`);
+  return inv?.subscription ? inv : null;
+}
 
 async function rpc(db: Db, fn: string, args: Record<string, unknown>) {
   const { data, error } = await db.rpc(fn, args);

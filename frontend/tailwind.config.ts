@@ -56,10 +56,16 @@ export default {
         lg: "var(--radius)",
         md: "calc(var(--radius) - 2px)",
         sm: "calc(var(--radius) - 4px)",
+        // Marketing radius scale (8 / 12 / 16)
+        "m-sm": "8px",
+        "m-md": "12px",
+        "m-lg": "16px",
       },
       boxShadow: {
         soft: "0 1px 2px rgba(10,10,10,0.04), 0 4px 16px rgba(10,10,10,0.06)",
         glow: "0 0 0 1px rgba(47,179,68,0.25), 0 8px 32px rgba(47,179,68,0.25)",
+        // Only for floating product mockups on marketing pages.
+        mock: "0 1px 2px rgba(15,15,15,0.05), 0 12px 32px -12px rgba(15,15,15,0.18)",
       },
       keyframes: {
         "accordion-down": { from: { height: "0" }, to: { height: "var(--radix-accordion-content-height)" } },

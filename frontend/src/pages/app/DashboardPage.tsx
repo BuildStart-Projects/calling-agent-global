@@ -12,6 +12,7 @@ import { useAuth } from "@/features/auth/AuthProvider";
 import { useAgents, type AgentSummary } from "@/features/agents/useAgents";
 import { formatCredits } from "@/lib/format";
 import { cn } from "@/lib/utils";
+import { SETUP_TIME } from "@/config/marketing";
 
 export default function DashboardPage() {
   const { user, wallet, emailVerified } = useAuth();
@@ -62,7 +63,7 @@ function FirstAgentHero() {
     <motion.div initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} className="relative overflow-hidden rounded-2xl border bg-card p-8 shadow-soft sm:p-10">
       <div className="pointer-events-none absolute -right-24 -top-24 h-72 w-72 rounded-full bg-brand-gradient opacity-20 blur-3xl" />
       <div className="relative max-w-xl">
-        <span className="inline-flex items-center gap-1.5 rounded-full bg-accent px-3 py-1 text-xs font-medium text-accent-foreground"><Sparkles className="h-3.5 w-3.5" />Takes about 10 minutes</span>
+        <span className="inline-flex items-center gap-1.5 rounded-full bg-accent px-3 py-1 text-xs font-medium text-accent-foreground"><Sparkles className="h-3.5 w-3.5" />Takes {SETUP_TIME}</span>
         <h2 className="mt-4 text-2xl font-semibold sm:text-3xl">Create your first AI agent</h2>
         <p className="mt-2 text-muted-foreground">Answer a few quick questions, pick a voice and scan a QR code. Your agent will answer calls and WhatsApp messages for you.</p>
         <div className="mt-6 grid gap-3 sm:grid-cols-3">
