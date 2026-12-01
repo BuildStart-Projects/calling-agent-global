@@ -101,10 +101,10 @@ export function PricingCards({ onSelectPlan, currentPlanKey, showTopups = true }
       </div>
       {showTopups && data.packs.length > 0 && (
         <div className="mt-8 rounded-2xl border bg-muted/40 p-5 text-center text-sm sm:p-6">
-          <p className="font-medium">Need more? Top up anytime.</p>
+          <p className="font-medium">On Pro or Enterprise, top up anytime.</p>
           <p className="mt-1 text-muted-foreground">
             {data.packs.map((p) => `${p.credits} credits for ${formatMoney(p.price_minor, p.currency)}`).join(" · ")}
-            {" — "}top-up credits stay valid for {Math.round((data.packs[0]?.validity_days ?? 365) / 30)} months.
+            . Top-up credits stay valid for {Math.round((data.packs[0]?.validity_days ?? 365) / 30)} months.
           </p>
         </div>
       )}

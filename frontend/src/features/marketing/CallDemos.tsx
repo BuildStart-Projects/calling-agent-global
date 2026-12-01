@@ -19,7 +19,7 @@ export function CallDemos() {
             makes the call itself to confirm an appointment.
           </p>
           <p className="mt-4 max-w-[46ch] text-[15px] leading-7 text-neutral-500">
-            Open a transcript to read along. After each call you get the recording, the transcript and a short summary in your dashboard.
+            These are sample calls voiced with the same AI voices your agent can use. Open a transcript to read along. After each real call you get the recording, the transcript and a short summary in your dashboard.
           </p>
         </Reveal>
         <ul className="flex flex-col gap-3">

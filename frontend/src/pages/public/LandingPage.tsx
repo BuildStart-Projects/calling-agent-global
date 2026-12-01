@@ -1,4 +1,3 @@
-import { useLayoutEffect } from "react";
 import { SITE_META } from "@/config/marketing";
 import { homeJsonLd } from "@/config/seo";
 import { MarketingShell } from "@/features/marketing/Shell";
@@ -11,6 +10,7 @@ import { FeatureBento } from "@/features/marketing/FeatureBento";
 import { MarketingPricing } from "@/features/marketing/MarketingPricing";
 import { BlogTeaser, Faq, FinalCta, SocialProof } from "@/features/marketing/LowerSections";
 import { siteOrigin, usePageMeta } from "@/features/marketing/usePageMeta";
+import { usePageReady } from "@/features/marketing/pageReady";
 
 export default function LandingPage() {
   usePageMeta({
@@ -22,8 +22,7 @@ export default function LandingPage() {
     jsonLd: homeJsonLd(siteOrigin()),
   });
 
-  // Tells main.tsx to replace the static snapshot with this live tree (before the browser paints).
-  useLayoutEffect(() => { window.dispatchEvent(new Event("bs:landing-ready")); }, []);
+  usePageReady();
 
   return (
     <MarketingShell>

@@ -5,6 +5,7 @@ import { PostCard } from "@/features/blog/PostCard";
 import { tagsOf, useBlogPosts } from "@/features/blog/posts";
 import { MarketingShell } from "@/features/marketing/Shell";
 import { siteOrigin, usePageMeta } from "@/features/marketing/usePageMeta";
+import { usePageReady } from "@/features/marketing/pageReady";
 import { cn } from "@/lib/utils";
 
 const PER_PAGE = 12;
@@ -19,6 +20,7 @@ export default function BlogIndexPage() {
   const page = Math.min(pages, Math.max(1, Number(params.get("page")) || 1));
   const shown = filtered.slice((page - 1) * PER_PAGE, page * PER_PAGE);
 
+  usePageReady();
   usePageMeta({ title: BLOG_META.title, description: BLOG_META.description, path: "/blog", jsonLd: blogJsonLd(siteOrigin()) });
 
   const href = (t: string | null, p = 1) => {

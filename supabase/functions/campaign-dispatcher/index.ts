@@ -37,13 +37,13 @@ serveHandler("campaign-dispatcher", async (req, { requestId }) => {
     };
     try {
       if (s.end_at && new Date(s.end_at) < now) { await finish(c, "Campaign ended at its scheduled end time."); continue; }
-      if (agent.wa_status !== "connected" || !agent.engine_session_id) { await pause("agent_offline", `⏸ “${c.name}” paused`, "WhatsApp is disconnected. Reconnect it, then resume the campaign."); continue; }
-      if (!(await hasCredits(db, c.workspace_id, 1))) { await pause("no_credits", `⏸ “${c.name}” paused`, "You're out of credits. Top up or upgrade, then resume."); continue; }
+      if (agent.wa_status !== "connected" || !agent.engine_session_id) { await pause("agent_offline", `“${c.name}” paused`, "WhatsApp is disconnected. Reconnect it, then resume the campaign."); continue; }
+      if (!(await hasCredits(db, c.workspace_id, 1))) { await pause("no_credits", `“${c.name}” paused`, "You're out of credits. Top up or upgrade, then resume."); continue; }
 
       // Failure-rate guard over the most recent attempts.
       const { data: recent } = await db.from("campaign_targets").select("status").eq("campaign_id", c.id).gt("attempts", 0).not("status", "in", "(queued,notified,calling)").order("last_attempt_at", { ascending: false }).limit(safety.failure_window);
       if ((recent?.length ?? 0) >= safety.failure_window && recent!.filter((r) => r.status === "failed").length / recent!.length >= safety.failure_pause_ratio) {
-        await pause("failure_rate", `⚠️ “${c.name}” paused`, "Many calls are failing. Check the numbers in this campaign and your WhatsApp connection."); continue;
+        await pause("failure_rate", `“${c.name}” paused`, "Many calls are failing. Check the numbers in this campaign and your WhatsApp connection."); continue;
       }
 
       const { count: open } = await db.from("campaign_targets").select("id", { count: "exact", head: true }).eq("campaign_id", c.id).in("status", ["queued", "notified", "calling"]);
@@ -106,7 +106,7 @@ serveHandler("campaign-dispatcher", async (req, { requestId }) => {
     await db.from("campaign_targets").update({ status: "cancelled" }).eq("campaign_id", c.id).in("status", ["queued", "notified"]);
     await db.from("campaigns").update({ status: "completed", completed_at: new Date().toISOString() }).eq("id", c.id);
     const { data: st } = await db.from("campaign_stats").select("*").eq("campaign_id", c.id).maybeSingle();
-    await notify(db, c.workspace_id, "campaign", `✅ “${c.name}” finished`, `${why} ${st ? `${st.answered} answered · ${st.converted} converted of ${st.total}.` : ""}`, `/app/campaigns/${c.id}`);
+    await notify(db, c.workspace_id, "campaign", `“${c.name}” finished`, `${why} ${st ? `${st.answered} answered · ${st.converted} converted of ${st.total}.` : ""}`, `/app/campaigns/${c.id}`);
     stats.completed++;
   }
 

@@ -67,7 +67,7 @@ export default function ConnectPage() {
           <motion.div key="live" initial={{ opacity: 0, scale: 0.96 }} animate={{ opacity: 1, scale: 1 }} className="relative overflow-hidden rounded-3xl border bg-card p-10 text-center shadow-glow">
             <div className="pointer-events-none absolute inset-0 bg-brand-radial" />
             <PartyPopper className="relative mx-auto h-12 w-12 text-brand-600" />
-            <h2 className="relative mt-4 text-3xl font-semibold">Your agent is live 🎉</h2>
+            <h2 className="relative mt-4 text-3xl font-semibold">Your agent is live</h2>
             <p className="relative mt-2 text-muted-foreground">It's answering calls and messages on {status?.phone ?? k?.agent.wa_phone}.</p>
             <div className="relative mt-8 flex flex-wrap justify-center gap-3">
               <Button size="lg" onClick={() => navigate("/app")}>Go to dashboard</Button>

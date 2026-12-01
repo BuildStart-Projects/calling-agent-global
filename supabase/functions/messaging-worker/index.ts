@@ -65,7 +65,7 @@ async function handleConversation(db: Db, b: { conversation_id: string; agent_id
     paused ? "ai_paused" : null;
   if (skipReason) return finish(db, b.queue_ids, "skipped", skipReason);
   if (!(await hasCredits(db, ws.id, 0.05))) {
-    await notifyOnce(db, ws.id, "credits", "⚡ Out of credits", "Your Messaging Agent stopped replying because you're out of credits.");
+    await notifyOnce(db, ws.id, "credits", "Out of credits", "Your Messaging Agent stopped replying because you're out of credits.");
     return finish(db, b.queue_ids, "skipped", "out_of_credits");
   }
 

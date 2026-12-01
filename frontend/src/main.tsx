@@ -11,9 +11,11 @@ window.addEventListener("vite:preloadError", (event) => {
 const root = document.getElementById("root")!;
 const snapshot = root.querySelector<HTMLElement>("[data-prerendered]");
 
-if (snapshot && window.location.pathname === "/") {
-  // index.html carries a build-time snapshot of the landing page so it paints before JS runs. Render the live
-  // app in a hidden container and swap it in once the landing page has mounted (or after a safety timeout).
+const normalise = (p: string) => p.replace(/\/+$/, "") || "/";
+
+if (snapshot && normalise(snapshot.dataset.prerendered || "/") === normalise(window.location.pathname)) {
+  // Public pages ship a build-time snapshot so they paint (and are crawlable) before JS runs. Render the live
+  // app in a hidden container and swap it in once the page has mounted (or after a safety timeout).
   const live = document.createElement("div");
   live.hidden = true;
   root.appendChild(live);
@@ -25,7 +27,7 @@ if (snapshot && window.location.pathname === "/") {
     live.dataset.swapped = ""; // the snapshot already played the hero intro; don't replay it
     live.hidden = false;
   };
-  window.addEventListener("bs:landing-ready", swap, { once: true });
+  window.addEventListener("bs:page-ready", swap, { once: true });
   window.setTimeout(swap, 10_000);
   createRoot(live).render(<App />);
 } else {

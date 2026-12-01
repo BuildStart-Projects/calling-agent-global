@@ -78,7 +78,7 @@ export default function HandoffPage() {
         <div className="rounded-2xl bg-[#0b141a] p-4 text-sm text-white shadow-soft">
           <p className="mb-3 flex items-center gap-2 text-xs text-white/60"><BellRing className="h-3.5 w-3.5" />Example alert</p>
           <div className="rounded-xl bg-[#005c4b] p-3 leading-relaxed">
-            🙋 <b>Customer wants to talk to a person</b><br />From: Sarah (+44 7700 900123)<br />Via: WhatsApp chat<br />Reason: Wants to discuss a custom colour<br />Reply: wa.me/447700900123
+            <b>Customer wants to talk to a person</b><br />From: Sarah (+44 7700 900123)<br />Via: WhatsApp chat<br />Reason: Wants to discuss a custom colour<br />Reply: wa.me/447700900123
           </div>
         </div>
       </div>

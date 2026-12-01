@@ -1,4 +1,5 @@
 // App-wide account states: blocked workspace (suspended / pending deletion), credit banners, out-of-credits modal.
+import { useCanBuyTopup } from "@/features/billing/useCanBuyTopup";
 import { useState } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
@@ -61,6 +62,7 @@ export function CreditBanner() {
   const { data: agents } = useAgents();
   const { pathname } = useLocation();
   const [hidden, setHidden] = useState(() => sessionStorage.getItem("bs.creditBanner") ?? "");
+  const { canBuy } = useCanBuyTopup();
   if (!wallet || !workspace || pathname.startsWith("/app/billing")) return null;
   const hasAgent = (agents ?? []).some((a) => a.status !== "draft");
   const plan = pricing?.plans.find((p) => p.id === workspace.plan_id);
@@ -69,7 +71,7 @@ export function CreditBanner() {
   const expDays = wallet.next_topup_expiry ? differenceInCalendarDays(new Date(wallet.next_topup_expiry), new Date()) : null;
 
   let key = ""; let tone: "danger" | "warn" = "warn"; let text: React.ReactNode = null;
-  if (hasAgent && total <= 0) { key = "out"; tone = "danger"; text = <>You're out of credits. Your agents have paused. Top up or upgrade to keep answering customers.</>; }
+  if (hasAgent && total <= 0) { key = "out"; tone = "danger"; text = <>You're out of credits. Your agents have paused. {canBuy ? "Top up or upgrade" : "Upgrade your plan"} to keep answering customers.</>; }
   else if (hasAgent && total < threshold) { key = `low-${workspace.plan_period_end ?? ""}`; text = <>Only <strong>{formatCredits(total)}</strong> credits left{wallet.plan_expires_at ? <> · monthly credits refresh {format(new Date(wallet.plan_expires_at), "MMM d")}</> : null}.</>; }
   else if (expDays !== null && expDays <= 14 && Number(wallet.next_topup_expiry_amount ?? 0) >= 1) { key = `exp-${wallet.next_topup_expiry}`; text = <><strong>{formatCredits(Number(wallet.next_topup_expiry_amount))}</strong> top-up credits expire {expDays <= 0 ? "today" : `in ${expDays} day${expDays === 1 ? "" : "s"}`}. Use them before {format(new Date(wallet.next_topup_expiry!), "MMM d")}.</>; }
   if (!key || (key === hidden && tone !== "danger")) return null;
@@ -79,7 +81,7 @@ export function CreditBanner() {
       <div className="mx-auto flex max-w-7xl flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2 text-sm sm:px-6">
         {tone === "danger" ? <AlertTriangle className="h-4 w-4 shrink-0" /> : <Zap className="h-4 w-4 shrink-0" />}
         <span className="flex-1 text-foreground">{text}</span>
-        <Button size="sm" variant={tone === "danger" ? "default" : "outline"} asChild className="h-7"><Link to="/app/billing">{key.startsWith("exp") ? "View credits" : "Top up"}</Link></Button>
+        <Button size="sm" variant={tone === "danger" ? "default" : "outline"} asChild className="h-7"><Link to="/app/billing">{key.startsWith("exp") ? "View credits" : canBuy ? "Top up" : "Upgrade"}</Link></Button>
         {tone !== "danger" && <button className="text-xs text-muted-foreground hover:text-foreground" onClick={() => { sessionStorage.setItem("bs.creditBanner", key); setHidden(key); }}>Dismiss</button>}
       </div>
     </div>
@@ -96,6 +98,7 @@ export function OutOfCreditsModal() {
     queryFn: async () => (await supabase.from("agents").select("id", { count: "exact", head: true }).eq("workspace_id", workspace!.id).eq("pause_reason", "no_credits")).count ?? 0,
   });
   const [dismissed, setDismissed] = useState(() => sessionStorage.getItem("bs.oocModal") === "1");
+  const { canBuy } = useCanBuyTopup();
   const open = !dismissed && Number(wallet?.total ?? 1) <= 0 && (paused ?? 0) > 0;
   const close = () => { sessionStorage.setItem("bs.oocModal", "1"); setDismissed(true); };
   return (
@@ -107,8 +110,14 @@ export function OutOfCreditsModal() {
           <DialogDescription className="text-center">Calls and messages aren't being answered right now. Add credits and your agents go back to work straight away.</DialogDescription>
         </DialogHeader>
         <DialogFooter className="flex-col gap-2 sm:flex-col sm:space-x-0">
-          <Button asChild onClick={close}><Link to="/app/billing#topups">Buy credits</Link></Button>
-          <Button variant="outline" asChild onClick={close}><Link to="/app/billing">See plans</Link></Button>
+          {canBuy ? (
+            <>
+              <Button asChild onClick={close}><Link to="/app/billing#topups">Buy credits</Link></Button>
+              <Button variant="outline" asChild onClick={close}><Link to="/app/billing">See plans</Link></Button>
+            </>
+          ) : (
+            <Button asChild onClick={close}><Link to="/app/billing">Upgrade your plan</Link></Button>
+          )}
         </DialogFooter>
       </DialogContent>
     </Dialog>

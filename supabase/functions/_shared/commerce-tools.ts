@@ -98,7 +98,7 @@ export async function runCommerceTool(name: string, a: Record<string, any>, ctx:
         const alt = (await slots(ctx, svc?.id ?? null, day, new Date(Date.parse(day) + 3 * 86_400_000).toISOString().slice(0, 10))).slice(0, 3);
         return { ok: false, reason: "slot_taken", alternatives: alt.map((s) => ({ start_iso: s.start_at, label: label(s.start_at, tz) })) };
       }
-      if (!ctx.sandbox) await notify(ctx.db, ctx.workspaceId, "booking", `📅 New booking ${data.ref}`, `${a.customer_name ?? "A customer"} · ${svc?.name ?? "Appointment"} · ${label(data.starts_at, tz)}`, "/app/bookings");
+      if (!ctx.sandbox) await notify(ctx.db, ctx.workspaceId, "booking", `New booking ${data.ref}`, `${a.customer_name ?? "A customer"} · ${svc?.name ?? "Appointment"} · ${label(data.starts_at, tz)}`, "/app/bookings");
       return { ok: true, booking_ref: data.ref, status: data.status, label: label(data.starts_at, tz), service: svc?.name ?? null };
     }
     case "find_my_bookings": {
@@ -137,7 +137,7 @@ export async function runCommerceTool(name: string, a: Record<string, any>, ctx:
         source: ctx.channel === "call" ? "call" : ctx.channel === "playground" ? "playground" : "whatsapp",
       }).select("ref,total_minor,currency").single();
       if (error) return { ok: false, error: "could not place the order" };
-      if (!ctx.sandbox) await notify(ctx.db, ctx.workspaceId, "order", `🛍️ New order ${order.ref}`, `${a.customer_name ?? "A customer"} · ${fmtMoney(order.total_minor, order.currency)} · ${q.fulfillment}`, "/app/orders");
+      if (!ctx.sandbox) await notify(ctx.db, ctx.workspaceId, "order", `New order ${order.ref}`, `${a.customer_name ?? "A customer"} · ${fmtMoney(order.total_minor, order.currency)} · ${q.fulfillment}`, "/app/orders");
       return { ok: true, order_ref: order.ref, total: fmtMoney(order.total_minor, order.currency), payment_instructions: (bp?.data as any)?.policies?.payment_instructions ?? null };
     }
   }

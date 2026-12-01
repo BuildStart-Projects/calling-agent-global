@@ -108,7 +108,7 @@ function Calendar({ agentId, agents, onAgent }: { agentId: string; agents: Array
         <p className="font-medium">{title}</p>
         <div className="ml-auto flex items-center gap-2">
           <label className="hidden items-center gap-1.5 text-xs text-muted-foreground sm:flex"><input type="checkbox" checked={showCancelled} onChange={(e) => setShowCancelled(e.target.checked)} />Show cancelled</label>
-          <span className="hidden text-xs text-muted-foreground lg:inline">🌐 {tz}</span>
+          <span className="hidden text-xs text-muted-foreground lg:inline">{tz}</span>
           <div className="flex rounded-lg border p-0.5">
             {(["day", "week", "month"] as View[]).map((v) => <button key={v} onClick={() => setView(v)} className={cn("rounded-md px-2.5 py-1 text-xs capitalize", view === v ? "bg-primary text-primary-foreground" : "text-muted-foreground")}>{v}</button>)}
           </div>
@@ -288,8 +288,8 @@ function BookingDetail({ booking: b, tz, onDone }: { booking: Booking; tz: strin
         </div>
         {(b.customer_phone || b.address || b.notes) && (
           <div className="space-y-1 rounded-xl border p-4">
-            {b.customer_phone && <p>📞 <a className="text-brand-700 hover:underline dark:text-brand-300" href={`https://wa.me/${b.customer_phone.replace(/\D/g, "")}`} target="_blank" rel="noreferrer">{b.customer_phone}</a></p>}
-            {b.address && <p>📍 {b.address}</p>}
+            {b.customer_phone && <p><a className="text-brand-700 hover:underline dark:text-brand-300" href={`https://wa.me/${b.customer_phone.replace(/\D/g, "")}`} target="_blank" rel="noreferrer">{b.customer_phone}</a></p>}
+            {b.address && <p>{b.address}</p>}
             {b.notes && <p className="text-muted-foreground">{b.notes}</p>}
           </div>
         )}

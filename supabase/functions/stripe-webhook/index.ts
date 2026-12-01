@@ -35,7 +35,7 @@ serveHandler("stripe-webhook", async (req, { requestId }) => {
         const inv = await subscriptionInvoice(o);
         if (inv) {
           const ws = await workspaceFor(db, inv.customer, inv.subscription_details?.metadata?.workspace_id);
-          if (ws) await notify(db, ws, "billing", "⚠️ Payment failed", "We couldn't charge your card for your plan. Update your payment method to keep your monthly credits.", "/app/billing");
+          if (ws) await notify(db, ws, "billing", "Payment failed", "We couldn't charge your card for your plan. Update your payment method to keep your monthly credits.", "/app/billing");
         }
         break;
       }
@@ -104,11 +104,23 @@ async function planForPrice(db: Db, priceId?: string) {
 async function onTopup(db: Db, s: Record<string, any>) {
   const ws = await workspaceFor(db, s.customer, s.metadata?.workspace_id);
   if (!ws) throw new Error(`no workspace for checkout ${s.id}`);
+  // Top-ups are for paid plans only. If the workspace lost its paid plan between checkout and payment,
+  // refund in full and grant nothing (apply_topup would also refuse).
+  const { data: seen } = await db.from("payments").select("id").eq("stripe_checkout_session_id", s.id).maybeSingle();
+  if (!seen && !(await rpc(db, "can_buy_topup", { ws }))) {
+    if (s.payment_intent) await stripe("POST", "/refunds", { payment_intent: s.payment_intent, reason: "requested_by_customer", metadata: { workspace_id: ws, reason: "topup_requires_paid_plan" } }, `topup-refund-${s.id}`);
+    await db.from("payments").insert({
+      workspace_id: ws, kind: "topup", topup_pack_id: s.metadata?.pack_id ?? null, stripe_checkout_session_id: s.id, stripe_payment_intent_id: s.payment_intent ?? null,
+      amount_minor: s.amount_total ?? 0, currency: String(s.currency ?? "usd").toLowerCase(), status: "refunded", credits_granted: 0,
+    });
+    await notify(db, ws, "billing", "Top-up refunded", "Top-up credits are available on the Pro and Enterprise plans. Your payment has been refunded in full. Upgrade your plan to buy top-ups.", "/app/billing");
+    return;
+  }
   const applied = await rpc(db, "apply_topup", { ws, p_pack: s.metadata.pack_id, p_session: s.id, p_payment_intent: s.payment_intent ?? null, p_amount: s.amount_total, p_currency: s.currency });
   if (applied) {
     const { data: pack } = await db.from("topup_packs").select("credits,validity_days").eq("id", s.metadata.pack_id).single();
     await syncCreditPause(db, ws).catch(() => null);
-    await notify(db, ws, "billing", `💚 ${pack?.credits ?? ""} credits added`, `Thanks! Your top-up is ready to use and valid for ${Math.round((pack?.validity_days ?? 365) / 30)} months.`, "/app/billing");
+    await notify(db, ws, "billing", `${pack?.credits ?? ""} credits added`, `Thanks! Your top-up is ready to use and valid for ${Math.round((pack?.validity_days ?? 365) / 30)} months.`, "/app/billing");
   }
 }
 
@@ -128,7 +140,7 @@ async function onInvoicePaid(db: Db, inv: Record<string, any>) {
   if (applied) {
     await db.from("subscriptions").update({ plan_id: plan.id, pending_plan_id: null }).eq("stripe_subscription_id", inv.subscription);
     await syncCreditPause(db, ws).catch(() => null);
-    await notify(db, ws, "billing", `✅ ${plan.name} plan active`, "Your monthly credits have been added.", "/app/billing");
+    await notify(db, ws, "billing", `${plan.name} plan active`, "Your monthly credits have been added.", "/app/billing");
   }
 }
 

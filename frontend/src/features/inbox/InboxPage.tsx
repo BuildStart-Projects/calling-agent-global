@@ -156,7 +156,7 @@ function Thread({ convo, onBack }: { convo: Convo; onBack: () => void }) {
             </div>
             <span className="mt-0.5 flex items-center gap-1 text-[10px] text-muted-foreground">
               {m.direction === "out" && (m.sender === "ai" ? <><Bot className="h-3 w-3" />AI</> : m.sender === "owner_phone" ? <><Smartphone className="h-3 w-3" />Your phone</> : <><UserRound className="h-3 w-3" />You</>)}
-              {m.tool_events?.some((t) => t.tool === "handoff_to_human") && <span className="text-warning">· 🙋 handoff</span>}
+              {m.tool_events?.some((t) => t.tool === "handoff_to_human") && <span className="text-warning">· handoff</span>}
               {m.tool_events?.some((t) => t.tool === "capture_lead") && <span>· saved lead</span>}
               {m.validation_flags?.length > 0 && <span title="A value was corrected before sending"><ShieldAlert className="inline h-3 w-3 text-warning" /></span>}
               · {format(new Date(m.created_at), "HH:mm")}

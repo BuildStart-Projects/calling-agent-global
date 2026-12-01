@@ -82,6 +82,10 @@ serveHandler("billing", async (req) => {
       return json(req, { status: "resumed" });
     }
     case "topup": {
+      // Paid plans only (Pro, Enterprise). Same rule as the database and the webhook: public.can_buy_topup.
+      const { data: allowed, error: ruleError } = await db.rpc("can_buy_topup", { ws: ws.id });
+      if (ruleError) throw ruleError;
+      if (!allowed) throw new HttpError(403, "topup_requires_paid_plan", "Top-up credits are available on the Pro and Enterprise plans. Upgrade to buy top-ups.");
       const { data: pack } = await db.from("topup_packs").select("*").eq("id", body.pack_id).eq("active", true).maybeSingle();
       if (!pack) throw new HttpError(404, "not_found", "That pack isn't available.");
       const customer = await ensureCustomer(db, ws, user.email);
@@ -90,6 +94,7 @@ serveHandler("billing", async (req) => {
         mode: "payment", customer, line_items: [{ price, quantity: 1 }], client_reference_id: ws.id,
         metadata: { workspace_id: ws.id, kind: "topup", pack_id: pack.id }, payment_intent_data: { metadata: { workspace_id: ws.id, kind: "topup", pack_id: pack.id } },
         invoice_creation: { enabled: true },
+        expires_at: Math.floor(Date.now() / 1000) + 30 * 60, // short-lived, so eligibility can't go stale
         success_url: appUrl("/app/billing?checkout=success"), cancel_url: appUrl("/app/billing?checkout=cancelled"),
       });
       return json(req, { status: "redirect", url: session.url });

@@ -12,7 +12,7 @@ export async function syncCreditPause(db: SupabaseClient, workspaceId: string): 
     const { data: live } = await db.from("agents").update({ status: "paused", pause_reason: "no_credits" }).eq("workspace_id", workspaceId).eq("status", "live").select("id");
     if (!live?.length) return null;
     for (const a of live) await compileAgent(db, a.id, { pushEngine: true }).catch((e) => console.error(JSON.stringify({ where: "credit-pause", agent: a.id, error: String(e) })));
-    await notify(db, workspaceId, "billing", "🔴 Agents paused: out of credits", "Calls and messages aren't being answered. Top up or upgrade and your agents go back live automatically.", "/app/billing");
+    await notify(db, workspaceId, "billing", "Agents paused: out of credits", "Calls and messages aren't being answered. Top up or upgrade and your agents go back live automatically.", "/app/billing");
     return "paused";
   }
   if (total >= RESUME_MIN) {
@@ -21,7 +21,7 @@ export async function syncCreditPause(db: SupabaseClient, workspaceId: string): 
     const { data: back } = await db.from("agents").update({ status: "live", pause_reason: null }).eq("workspace_id", workspaceId).eq("status", "paused").eq("pause_reason", "no_credits").eq("wa_status", "connected").select("id");
     if (!back?.length) return null;
     for (const a of back) await compileAgent(db, a.id, { pushEngine: true }).catch((e) => console.error(JSON.stringify({ where: "credit-pause", agent: a.id, error: String(e) })));
-    await notify(db, workspaceId, "billing", "✅ Your agents are live again", "Thanks for topping up. Your agents are answering calls and messages again.", "/app/agents");
+    await notify(db, workspaceId, "billing", "Your agents are live again", "Thanks for topping up. Your agents are answering calls and messages again.", "/app/agents");
     return "resumed";
   }
   return null;

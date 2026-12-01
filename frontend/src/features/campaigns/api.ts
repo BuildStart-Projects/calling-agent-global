@@ -1,5 +1,6 @@
 import { useEffect } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { CalendarCheck, PhoneMissed, Repeat, RotateCcw, Star, UserRoundCheck, Zap, type LucideIcon } from "lucide-react";
 import { callFunction, supabase } from "@/lib/supabase";
 
 export type Schedule = {
@@ -64,14 +65,14 @@ export function useCampaign(id?: string) {
   });
 }
 
-export const QUICK: Array<{ type: QuickType; title: string; hint: string; emoji: string; needs?: "booking" }> = [
-  { type: "leads_24h", title: "Call last 24h leads", hint: "New enquiries from the last day", emoji: "⚡" },
-  { type: "missed_callers", title: "Call back missed callers", hint: "Missed in the last 48 hours, not yet reached", emoji: "📞" },
-  { type: "confirm_tomorrow", title: "Confirm tomorrow's bookings", hint: "Reduce no-shows", emoji: "📅", needs: "booking" },
-  { type: "follow_up_inquiries", title: "Follow up enquiries", hint: "Enquired 3–14 days ago, undecided", emoji: "🔁" },
-  { type: "retry_no_answers", title: "Retry no-answers", hint: "From your last campaign", emoji: "↻" },
-  { type: "win_back", title: "Win back customers", hint: "No visit in 60+ days", emoji: "💚" },
-  { type: "feedback", title: "Ask for feedback", hint: "Customers from the last 7 days", emoji: "⭐" },
+export const QUICK: Array<{ type: QuickType; title: string; hint: string; icon: LucideIcon; needs?: "booking" }> = [
+  { type: "leads_24h", title: "Call last 24h leads", hint: "New enquiries from the last day", icon: Zap },
+  { type: "missed_callers", title: "Call back missed callers", hint: "Missed in the last 48 hours, not yet reached", icon: PhoneMissed },
+  { type: "confirm_tomorrow", title: "Confirm tomorrow's bookings", hint: "Reduce no-shows", icon: CalendarCheck, needs: "booking" },
+  { type: "follow_up_inquiries", title: "Follow up enquiries", hint: "Enquired 3–14 days ago, undecided", icon: Repeat },
+  { type: "retry_no_answers", title: "Retry no-answers", hint: "From your last campaign", icon: RotateCcw },
+  { type: "win_back", title: "Win back customers", hint: "No visit in 60+ days", icon: UserRoundCheck },
+  { type: "feedback", title: "Ask for feedback", hint: "Customers from the last 7 days", icon: Star },
 ];
 
 export const STATUS_STYLE: Record<Campaign["status"], string> = {

@@ -16,7 +16,7 @@ import { useAgents, type AgentSummary } from "@/features/agents/useAgents";
 import { callFunction } from "@/lib/supabase";
 import { cn } from "@/lib/utils";
 
-const WA: Record<string, string> = { connected: "WhatsApp connected", qr: "Waiting for QR scan", logged_out: "⚠ WhatsApp disconnected", not_connected: "WhatsApp not connected" };
+const WA: Record<string, string> = { connected: "WhatsApp connected", qr: "Waiting for QR scan", logged_out: "WhatsApp disconnected", not_connected: "WhatsApp not connected" };
 
 export default function AgentsPage() {
   const { data: agents } = useAgents();

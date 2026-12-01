@@ -22,7 +22,7 @@ export function Hero() {
               <span className="absolute h-2 w-2 animate-ring-out rounded-full bg-primary" />
               <span className="relative h-2 w-2 rounded-full bg-primary" />
             </span>
-            Answers WhatsApp voice calls, not just chats
+            Build your WhatsApp AI agent in 5 minutes
           </p>
           <h1 id="hero-title" className="intro mt-6 animate-intro-rise text-[42px] font-semibold leading-[1.04] text-neutral-950 sm:text-[56px] lg:text-[64px]" style={d(80)}>
             An AI agent that picks up your{" "}
@@ -43,10 +43,11 @@ export function Hero() {
               <ArrowRight className="h-4 w-4 transition-transform duration-200 group-hover:translate-x-0.5" aria-hidden />
             </Link>
             <a href="#demo" className={cn(btn.secondary, btn.lg)} data-cta="hero-secondary">
-              <Play className="h-4 w-4 fill-current" aria-hidden />Hear a real call
+              <Play className="h-4 w-4 fill-current" aria-hidden />Hear a sample call
             </a>
           </div>
           <p className="intro mt-5 animate-intro-up text-sm text-neutral-500" style={d(360)}>Free plan · No card · Works with your current WhatsApp number</p>
+          <p className="intro mt-2 animate-intro-up text-sm font-medium text-neutral-700" style={d(420)}>For salons, clinics, restaurants, trades and shops</p>
         </div>
 
         <div className="intro relative mx-auto animate-intro-pop" style={d(200)}>

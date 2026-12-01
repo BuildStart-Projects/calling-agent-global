@@ -214,28 +214,58 @@ const mdxLoader = (stripDrafts: () => boolean): Plugin => ({
 });
 
 /** Renders the landing page to HTML with Vite's SSR loader (same aliases, plugins and env as the app). */
+/** Full API posts (with html) from the last fetch, keyed by slug, for prerendering post pages. */
+const apiFull = new Map<string, PostMeta & { html: string; toc: TocEntry[] }>();
+
 /** Published posts from the blog API (public.blog_posts) at build time. Empty on any failure (e.g. before the migration). */
 async function fetchApiPosts(root: string, mode: string, warn: (m: string) => void): Promise<PostMeta[]> {
   const env = loadEnv(mode, root, "VITE_");
   const url = env.VITE_SUPABASE_URL, key = env.VITE_SUPABASE_ANON_KEY;
   if (!url || !key) return [];
   try {
-    const res = await fetch(`${url.replace(/\/$/, "")}/rest/v1/blog_posts?select=${REMOTE_META_COLUMNS}&order=published_at.desc&limit=500`, {
+    const res = await fetch(`${url.replace(/\/$/, "")}/rest/v1/blog_posts?select=${REMOTE_META_COLUMNS},html,toc&order=published_at.desc&limit=500`, {
       headers: { apikey: key, Authorization: `Bearer ${key}` },
       signal: AbortSignal.timeout(10_000),
     });
     if (!res.ok) { warn(`blog API posts skipped (HTTP ${res.status})`); return []; }
-    return ((await res.json()) as RemotePostRow[]).map(remoteToMeta);
+    const rows = (await res.json()) as Array<RemotePostRow & { html: string; toc: TocEntry[] }>;
+    apiFull.clear();
+    for (const r of rows) apiFull.set(r.slug, { ...remoteToMeta(r), html: r.html, toc: r.toc ?? [] });
+    return rows.map(remoteToMeta);
   } catch (e) {
     warn(`blog API posts skipped: ${String(e)}`);
     return [];
   }
 }
 
-/** Inline script that hands build-time API posts to the client (src/features/blog/posts.ts). */
-const embedPosts = (posts: PostMeta[]) => `<script>window.__BLOG_POSTS__=${JSON.stringify(posts).replace(/</g, "\\u003c")}</script>`;
+/** Active plans and top-up packs at build time (same query as src/features/billing/usePublicPricing.ts). */
+async function fetchPricing(root: string, mode: string, warn: (m: string) => void): Promise<unknown | null> {
+  const env = loadEnv(mode, root, "VITE_");
+  const url = env.VITE_SUPABASE_URL?.replace(/\/$/, ""), key = env.VITE_SUPABASE_ANON_KEY;
+  if (!url || !key) return null;
+  const get = async (q: string) => {
+    const r = await fetch(`${url}/rest/v1/${q}`, { headers: { apikey: key, Authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(10_000) });
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    return r.json();
+  };
+  try {
+    const [plans, packs] = await Promise.all([
+      get("plans?select=id,key,name,tagline,price_minor,currency,interval,monthly_credits,features,badge,cta_label,sort&active=eq.true&order=sort"),
+      get("topup_packs?select=id,name,credits,price_minor,currency,validity_days,badge,sort&active=eq.true&order=sort"),
+    ]);
+    return { plans, packs };
+  } catch (e) {
+    warn(`pricing prerender skipped: ${String(e)}`);
+    return null;
+  }
+}
 
-async function prerenderLanding(root: string, mode: string, loader: Plugin): Promise<string> {
+/** Inline script that hands build-time API posts to the client (src/features/blog/posts.ts). */
+const embedData = (posts: PostMeta[], pricing: unknown) =>
+  `<script>window.__BLOG_POSTS__=${JSON.stringify(posts).replace(/</g, "\\u003c")};${pricing ? `window.__PRICING__=${JSON.stringify(pricing).replace(/</g, "\\u003c")};` : ""}</script>`;
+
+/** Renders public pages to HTML with Vite's SSR loader (same aliases and content plugins as the app). */
+async function prerenderPages(root: string, mode: string, loader: Plugin, jobs: Array<{ url: string; globals: Record<string, unknown> }>): Promise<Map<string, string>> {
   const { createServer } = await import("vite");
   const server = await createServer({
     root,
@@ -249,12 +279,48 @@ async function prerenderLanding(root: string, mode: string, loader: Plugin): Pro
     server: { middlewareMode: true, hmr: false, watch: null },
     optimizeDeps: { noDiscovery: true, include: [] },
   });
+  const out = new Map<string, string>();
   try {
-    const mod = (await server.ssrLoadModule("/src/prerender.tsx")) as { render: () => string };
-    return mod.render();
+    const mod = (await server.ssrLoadModule("/src/prerender.tsx")) as { render: (url: string) => string };
+    for (const job of jobs) {
+      Object.assign(globalThis, job.globals);
+      out.set(job.url, mod.render(job.url));
+    }
   } finally {
     await server.close();
   }
+  return out;
+}
+
+const escJson = (v: unknown) => JSON.stringify(v).replace(/</g, "\\u003c");
+
+/** /llms.txt: a plain-text map of the site for AI assistants (https://llmstxt.org). */
+function llmsTxt(site: string, posts: PostMeta[]): string {
+  return `# BuildStart
+
+> ${SITE_META.description}
+
+BuildStart is an AI agent for small and medium businesses that answers WhatsApp voice calls and WhatsApp messages, books appointments (checking real availability), takes orders (correct totals, delivery fees, payment instructions), captures and qualifies leads, and sends the owner a WhatsApp alert when a customer wants a person. It can also run outbound WhatsApp call campaigns (reminders, follow-ups, missed callers, win-backs) inside the hours the business chooses, with retries, opt-outs and live progress. Businesses connect their existing WhatsApp number by scanning a QR code, like WhatsApp Web: no Meta business verification and no WhatsApp Business API application. Setup takes under 5 minutes. 30 voices, many languages; every call is recorded, transcribed, summarised and searchable. Built for salons and spas, plumbers and electricians, clinics and dental practices, restaurants, shops, tutors and trainers. There is a free plan (no card); paid plans are monthly with included credits.
+
+## Pages
+
+- [Home](${site}/): product overview, sample calls, pricing and FAQ
+- [Pricing](${site}/#pricing): plans and top-ups
+- [FAQ](${site}/#faq): common questions (Meta verification, outbound calls, languages, data)
+- [Blog](${site}/blog): guides for small businesses
+- [Sign up](${site}/signup): create an agent free
+- [Terms of Service](${site}/terms)
+- [Privacy Policy](${site}/privacy)
+
+## Blog posts
+
+${posts.map((p) => `- [${p.title}](${site}/blog/${p.slug}): ${p.description}`).join("\n") || "- (none yet)"}
+
+## Contact
+
+- Email: hello@buildstart.io
+- Company: BuildStart (Pvt) Ltd, Sri Lanka
+`;
 }
 
 export function site(siteUrl: string): Plugin[] {
@@ -291,6 +357,7 @@ export function site(siteUrl: string): Plugin[] {
     async generateBundle(_opts, bundle) {
       const filePosts = published().map((p) => p.meta);
       const apiPosts = await fetchApiPosts(root, mode, (m) => this.warn(m));
+      const pricing = await fetchPricing(root, mode, (m) => this.warn(m));
       const fileSlugs = new Set(filePosts.map((p) => p.slug));
       const posts = [...filePosts, ...apiPosts.filter((p) => !fileSlugs.has(p.slug))].sort((a, b) => b.date.localeCompare(a.date));
       const today = new Date().toISOString().slice(0, 10);
@@ -302,25 +369,43 @@ export function site(siteUrl: string): Plugin[] {
       this.emitFile({ type: "asset", fileName: "robots.txt", source: `User-agent: *\nAllow: /\nDisallow: /app\nDisallow: /admin\nDisallow: /auth\nDisallow: /reset-password\n\nSitemap: ${siteUrl}/sitemap.xml\n` });
       this.emitFile({ type: "asset", fileName: "blog/rss.xml", source: rss(siteUrl, posts) });
 
-      // Per-page HTML shells: same app, page-specific <head>. Runs after Vite has emitted index.html.
+      this.emitFile({ type: "asset", fileName: "llms.txt", source: llmsTxt(siteUrl, posts) });
+
+      // Per-page HTML: same app shell, page-specific <head>, plus a prerendered snapshot of the page body.
       const index = bundle["index.html"];
       if (!index || index.type !== "asset") return;
-      // API posts ride along in every page so lists render instantly without an extra request.
-      const shell = String(index.source).replace("</head>", `  ${embedPosts(apiPosts)}\n  </head>`);
+      // API posts and pricing ride along in every page so they render instantly (and are in the HTML for crawlers).
+      const shell = String(index.source).replace("</head>", `  ${embedData(apiPosts, pricing)}\n  </head>`);
       const block = new RegExp(`${HEAD_START}[\\s\\S]*?${HEAD_END}`);
-      const withHead = (tags: string) => shell.replace(block, `${HEAD_START}\n    ${tags}\n    ${HEAD_END}`);
-      this.emitFile({ type: "asset", fileName: "blog/index.html", source: withHead(blogIndexHead(siteUrl, rssLink)) });
-      for (const p of posts) this.emitFile({ type: "asset", fileName: `blog/${p.slug}/index.html`, source: withHead(postHead(siteUrl, p, rssLink)) });
+      const withHead = (html: string, tags: string) => html.replace(block, `${HEAD_START}\n    ${tags}\n    ${HEAD_END}`);
+      const withBody = (html: string, url: string, body?: string) =>
+        body ? html.replace('<div id="root"></div>', `<div id="root"><div data-prerendered="${url}">${body}</div></div>`) : html;
 
-      // Landing page snapshot inside index.html so "/" paints before JavaScript (src/prerender.tsx, src/main.tsx).
+      // Full post bodies for each post page.
+      const fileBodies = new Map(published().map((p) => [p.meta.slug, { ...p.meta, ...renderMarkdown(p.body) }]));
+      const fullPost = (slug: string) => fileBodies.get(slug) ?? apiFull.get(slug);
+
+      const jobs = [
+        { url: "/", globals: { __BLOG_POSTS__: apiPosts, __PRICING__: pricing ?? undefined, __BLOG_POST__: undefined } },
+        { url: "/blog", globals: { __BLOG_POST__: undefined } },
+        ...posts.map((p) => ({ url: `/blog/${p.slug}`, globals: { __BLOG_POST__: fullPost(p.slug) } })),
+      ];
+      let rendered = new Map<string, string>();
       try {
-        (globalThis as { __BLOG_POSTS__?: PostMeta[] }).__BLOG_POSTS__ = apiPosts;
-        const html = await prerenderLanding(root, mode, mdxLoader(() => true));
-        index.source = shell.replace('<div id="root"></div>', `<div id="root"><div data-prerendered>${html}</div></div>`);
+        rendered = await prerenderPages(root, mode, mdxLoader(() => true), jobs);
       } catch (e) {
-        index.source = shell;
-        this.warn(`landing prerender skipped: ${String(e)}`);
+        this.warn(`prerender skipped: ${String(e)}`);
       }
+
+      index.source = withBody(shell, "/", rendered.get("/"));
+      this.emitFile({ type: "asset", fileName: "blog/index.html", source: withBody(withHead(shell, blogIndexHead(siteUrl, rssLink)), "/blog", rendered.get("/blog")) });
+      for (const p of posts) {
+        const url = `/blog/${p.slug}`;
+        const page = withHead(shell, postHead(siteUrl, p, rssLink)).replace("</head>", `  <script>window.__BLOG_POST__=${escJson(fullPost(p.slug) ?? null)}</script>\n  </head>`);
+        this.emitFile({ type: "asset", fileName: `blog/${p.slug}/index.html`, source: withBody(page, url, rendered.get(url)) });
+      }
+      // Real 404s: Vercel serves this with status 404 for unknown paths; the app then shows its not-found page.
+      this.emitFile({ type: "asset", fileName: "404.html", source: withHead(shell, `<title>Page not found · BuildStart</title>\n    <meta name="robots" content="noindex" />`) });
     },
   }];
 }

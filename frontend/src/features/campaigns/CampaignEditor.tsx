@@ -182,7 +182,7 @@ function AudienceStep({ c, targets }: { c: Campaign; targets: Array<{ id: string
 
       <div>
         <p className="mb-2 text-sm font-semibold text-muted-foreground">Or add a ready-made group</p>
-        <div className="flex flex-wrap gap-2">{QUICK.map((q) => <Button key={q.type} variant="outline" size="sm" disabled={busy} onClick={() => addQuick(q.type)}>{q.emoji} {q.title}</Button>)}</div>
+        <div className="flex flex-wrap gap-2">{QUICK.map((q) => <Button key={q.type} variant="outline" size="sm" disabled={busy} onClick={() => addQuick(q.type)}><q.icon aria-hidden />{q.title}</Button>)}</div>
       </div>
 
       <div className="surface">
@@ -300,7 +300,7 @@ function ReviewStep({ c, total }: { c: Campaign; total: number }) {
   const problems = [!c.script.purpose && "Write the message first.", !c.opening_line?.trim() && "Add an opening line.", !total && "Add at least one person to call."].filter(Boolean) as string[];
   const launch = async () => {
     setBusy(true);
-    try { await manage({ action: c.status === "paused" ? "resume" : "launch", campaign_id: c.id, consent: true }); toast.success("Campaign launched 🚀"); nav(`/app/campaigns/${c.id}`); }
+    try { await manage({ action: c.status === "paused" ? "resume" : "launch", campaign_id: c.id, consent: true }); toast.success("Campaign launched"); nav(`/app/campaigns/${c.id}`); }
     catch (e) { toast.error((e as Error).message); } finally { setBusy(false); }
   };
   return (

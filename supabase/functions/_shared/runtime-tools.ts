@@ -179,7 +179,7 @@ export async function handoff(args: Record<string, any>, ctx: RuntimeCtx) {
     try { await engine.sendText(ctx.agent.engine_session_id, to, text); delivered = true; } catch (e) { console.error(JSON.stringify({ where: "handoff", error: String(e) })); }
   }
   await ctx.db.from("handoff_alerts").insert({ agent_id: ctx.agent.id, contact_id: ctx.contact?.id ?? null, channel: ctx.channel, reason, delivered });
-  await notify(ctx.db, ctx.workspaceId, "handoff", "🙋 A customer wants a person", `${ctx.contact?.name ?? ctx.contact?.phone_e164 ?? "A customer"}: ${reason}`, "/app/inbox?filter=attention");
+  await notify(ctx.db, ctx.workspaceId, "handoff", "A customer wants a person", `${ctx.contact?.name ?? ctx.contact?.phone_e164 ?? "A customer"}: ${reason}`, "/app/inbox?filter=attention");
   return { ok: true, delivered };
 }
 

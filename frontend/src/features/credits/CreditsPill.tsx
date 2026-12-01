@@ -1,3 +1,4 @@
+import { useCanBuyTopup } from "@/features/billing/useCanBuyTopup";
 import { Link } from "react-router-dom";
 import { Zap } from "lucide-react";
 import { format } from "date-fns";
@@ -9,6 +10,7 @@ import { cn } from "@/lib/utils";
 
 export function CreditsPill({ className }: { className?: string }) {
   const { wallet } = useAuth();
+  const { canBuy } = useCanBuyTopup();
   const total = wallet?.total ?? 0;
   const low = total < 5;
 
@@ -47,8 +49,8 @@ export function CreditsPill({ className }: { className?: string }) {
             />
           </div>
           <div className="flex gap-2">
-            <Button asChild size="sm" className="flex-1"><Link to="/app/billing?tab=topup">Buy credits</Link></Button>
-            <Button asChild size="sm" variant="outline" className="flex-1"><Link to="/app/billing">Upgrade</Link></Button>
+            {canBuy && <Button asChild size="sm" className="flex-1"><Link to="/app/billing#topups">Buy credits</Link></Button>}
+            <Button asChild size="sm" variant={canBuy ? "outline" : "default"} className="flex-1"><Link to="/app/billing">Upgrade</Link></Button>
           </div>
           <Link to="/app/usage" className="block text-center text-xs text-muted-foreground hover:text-foreground">View usage →</Link>
         </div>

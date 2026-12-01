@@ -9,20 +9,29 @@ import type { Post, PostMeta } from "@/features/blog/types";
 import { MarketingShell } from "@/features/marketing/Shell";
 import { btn } from "@/features/marketing/styles";
 import { siteOrigin, usePageMeta } from "@/features/marketing/usePageMeta";
+import { usePageReady } from "@/features/marketing/pageReady";
 import { cn } from "@/lib/utils";
 
 export default function BlogPostPage() {
   const { slug = "" } = useParams();
   const posts = useBlogPosts();
-  const [post, setPost] = useState<Post | null>(null);
+  // The build embeds the full post in its own page (plugins/site.ts), so it renders without a fetch.
+  const [post, setPost] = useState<Post | null>(() => {
+    const e = (globalThis as { __BLOG_POST__?: Post }).__BLOG_POST__;
+    return e && e.slug === slug ? e : null;
+  });
   const [failed, setFailed] = useState(false);
+  usePageReady(Boolean(post) || failed);
 
   useEffect(() => {
+    if (post?.slug === slug) return;
     let alive = true;
     setPost(null);
     setFailed(false);
     loadPost(slug).then((p) => alive && (p ? setPost(p) : setFailed(true))).catch(() => alive && setFailed(true));
     return () => { alive = false; };
+    // Only the slug should trigger a load; `post` is checked to skip fetching an embedded post.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [slug]);
 
   // The list gives instant metadata; the loaded post is the source of truth (covers posts newer than the list).

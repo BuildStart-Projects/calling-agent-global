@@ -27,10 +27,17 @@ export type TopupPack = {
   sort: number;
 };
 
+export type PublicPricing = { plans: Plan[]; packs: TopupPack[] };
+
+/** Plans fetched at build time and embedded in the page (plugins/site.ts), so prices are in the HTML. */
+const embedded = (): PublicPricing | undefined => (globalThis as { __PRICING__?: PublicPricing }).__PRICING__;
+
 export function usePublicPricing() {
   return useQuery({
     queryKey: ["public-pricing"],
     staleTime: 5 * 60_000,
+    initialData: embedded,
+    initialDataUpdatedAt: 0, // refresh in the background so price changes show without a rebuild
     queryFn: async () => {
       const [plans, packs] = await Promise.all([
         supabase.from("plans").select("id,key,name,tagline,price_minor,currency,interval,monthly_credits,features,badge,cta_label,sort").eq("active", true).order("sort"),

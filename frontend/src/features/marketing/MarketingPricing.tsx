@@ -95,10 +95,10 @@ export function MarketingPricing() {
             </div>
             {data.packs.length > 0 && (
               <div className="mt-6 flex flex-col gap-1 rounded-m-lg border border-neutral-200 px-6 py-5 text-sm sm:flex-row sm:items-center sm:gap-4">
-                <p className="font-medium text-neutral-950">Need more? Top up anytime.</p>
+                <p className="font-medium text-neutral-950">On Pro or Enterprise, top up anytime.</p>
                 <p className="text-neutral-600">
                   {data.packs.map((p) => `${p.credits} credits for ${formatMoney(p.price_minor, p.currency)}`).join(" · ")}
-                  {" — "}top-up credits stay valid for {Math.round((data.packs[0]?.validity_days ?? 365) / 30)} months.
+                  . Top-up credits stay valid for {Math.round((data.packs[0]?.validity_days ?? 365) / 30)} months.
                 </p>
               </div>
             )}

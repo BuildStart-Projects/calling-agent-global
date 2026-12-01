@@ -161,7 +161,7 @@ export default function VoicePage() {
   return (
     <SetupShell
       agentId={id} step="voice" title="How should your agent sound?"
-      description="Pick the language callers hear first and the voice that fits your brand. Tap ▶ to hear each one."
+      description="Pick the language callers hear first and the voice that fits your brand. Tap play to hear each one."
       footer={<Button size="lg" onClick={onContinue} disabled={saving}>{saving && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}Continue</Button>}
     >
       <div className="grid gap-6 md:grid-cols-2">

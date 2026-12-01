@@ -13,6 +13,8 @@ import { cn } from "@/lib/utils";
 import { useAuth } from "@/features/auth/AuthProvider";
 import { PricingCards } from "./PricingCards";
 import { usePublicPricing, type Plan } from "./usePublicPricing";
+import { useCanBuyTopup } from "./useCanBuyTopup";
+import { Lock } from "lucide-react";
 
 type Sub = { status: string; current_period_end: string | null; cancel_at_period_end: boolean; pending_plan_id: string | null };
 const KIND_LABEL: Record<string, string> = { calling: "Calling Agent", messaging: "Messaging Agent", orchestrator: "Orchestrator (setup)" };
@@ -25,6 +27,7 @@ export default function BillingPage() {
   const qc = useQueryClient();
   const [params, setParams] = useSearchParams();
   const { data: pricing } = usePublicPricing();
+  const { canBuy: canBuyTopup, loading: topupLoading } = useCanBuyTopup();
   const [busy, setBusy] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<Plan | null>(null);
 
@@ -69,7 +72,7 @@ export default function BillingPage() {
     if (c === "success") {
       toast.success("Payment received — adding your credits…");
       let n = 0;
-      const t = setInterval(() => { refresh(); qc.invalidateQueries({ queryKey: ["subscription"] }); qc.invalidateQueries({ queryKey: ["credit-history"] }); if (++n >= 6) clearInterval(t); }, 2500);
+      const t = setInterval(() => { refresh(); qc.invalidateQueries({ queryKey: ["subscription"] }); qc.invalidateQueries({ queryKey: ["can-buy-topup"] }); qc.invalidateQueries({ queryKey: ["credit-history"] }); if (++n >= 6) clearInterval(t); }, 2500);
       setParams({}, { replace: true });
       return () => clearInterval(t);
     }
@@ -89,7 +92,7 @@ export default function BillingPage() {
       if (r.status === "upgraded") toast.success("Upgraded! Your new credits arrive in a moment.");
       else if (r.status === "scheduled") toast.success(`Change scheduled for ${r.effective_at ? format(new Date(r.effective_at), "PP") : "the end of this period"}.`);
       else if (r.status === "resumed") toast.success("Your plan will continue.");
-      refresh(); qc.invalidateQueries({ queryKey: ["subscription"] });
+      refresh(); qc.invalidateQueries({ queryKey: ["subscription"] }); qc.invalidateQueries({ queryKey: ["can-buy-topup"] });
       setTimeout(() => { refresh(); qc.invalidateQueries({ queryKey: ["credit-history"] }); }, 3000);
     } catch (e) { toast.error((e as Error).message); } finally { setBusy(null); setConfirm(null); }
   };
@@ -132,7 +135,7 @@ export default function BillingPage() {
           </div>
         )}
 
-        <section>
+        <section id="plans">
           <h2 className="mb-4 text-lg font-semibold">Plans</h2>
           <PricingCards currentPlanKey={current?.key} onSelectPlan={choose} showTopups={false} />
           {busy && plans.some((p) => p.id === busy) && <p className="mt-3 flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" />Opening secure checkout…</p>}
@@ -140,12 +143,19 @@ export default function BillingPage() {
 
         <section id="topups" className="scroll-mt-20">
           <h2 className="text-lg font-semibold">Top up credits</h2>
-          <p className="mb-4 text-sm text-muted-foreground">One-time purchase. Valid for 12 months, used after your monthly credits.</p>
-          <div className="grid gap-3 sm:grid-cols-3">{(pricing?.packs ?? []).map((p) => (
+          <p className="mb-4 text-sm text-muted-foreground">One-time purchase for Pro and Enterprise plans. Valid for 12 months, used after your monthly credits.</p>
+          {!canBuyTopup && !topupLoading && (
+            <div className="mb-4 flex flex-wrap items-center gap-3 rounded-lg border bg-muted/40 p-4 text-sm">
+              <Lock className="h-4 w-4 shrink-0 text-muted-foreground" />
+              <span className="flex-1">Top-up credits are available on the <strong>Pro</strong> and <strong>Enterprise</strong> plans. Upgrade to buy extra credits.</span>
+              <Button size="sm" onClick={() => document.getElementById("plans")?.scrollIntoView({ behavior: "smooth" })}>See plans</Button>
+            </div>
+          )}
+          <div className={cn("grid gap-3 sm:grid-cols-3", !canBuyTopup && "opacity-60")}>{(pricing?.packs ?? []).map((p) => (
             <div key={p.id} className="surface flex flex-col p-5">
               <div className="flex items-center gap-2"><p className="font-display text-3xl font-semibold tabular">{cr(p.credits)}</p><span className="text-sm text-muted-foreground">credits</span>{p.badge && <span className="ml-auto rounded-full bg-brand-500/10 px-2 py-0.5 text-xs text-brand-700 dark:text-brand-300">{p.badge}</span>}</div>
               <p className="mt-1 text-sm text-muted-foreground">{money(p.price_minor, p.currency)} · valid {Math.round(p.validity_days / 30)} months</p>
-              <Button className="mt-4" variant="outline" onClick={() => go({ action: "topup", pack_id: p.id }, p.id)} disabled={Boolean(busy)}>{busy === p.id && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}Buy</Button>
+              <Button className="mt-4" variant="outline" onClick={() => go({ action: "topup", pack_id: p.id }, p.id)} disabled={Boolean(busy) || !canBuyTopup}>{busy === p.id && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}Buy</Button>
             </div>))}</div>
         </section>
 

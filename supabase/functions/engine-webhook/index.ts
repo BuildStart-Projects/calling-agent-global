@@ -94,7 +94,7 @@ async function onSession(db: Db, agent: Record<string, any>, env: Env) {
     await db.from("agents").update({ wa_status: "connected", wa_jid: env.data.jid, wa_phone: phoneFromJid(env.data.jid) ?? agent.wa_phone, engine_session_id: env.session_id, wa_connected_at: new Date().toISOString() }).eq("id", agent.id);
   } else if (state === "logged_out") {
     await db.from("agents").update({ wa_status: "logged_out" }).eq("id", agent.id);
-    await notify(db, agent.workspace_id, "whatsapp", "⚠️ WhatsApp disconnected", `${agent.name} was logged out of WhatsApp. Reconnect to keep answering customers.`, `/app/agents/${agent.id}/connect`);
+    await notify(db, agent.workspace_id, "whatsapp", "WhatsApp disconnected", `${agent.name} was logged out of WhatsApp. Reconnect to keep answering customers.`, `/app/agents/${agent.id}/connect`);
   } else if (state === "deleted") {
     await db.from("agents").update({ wa_status: "not_connected", engine_session_id: null }).eq("id", agent.id);
   } else if (state === "qr" && agent.wa_status === "not_connected") {
@@ -207,7 +207,7 @@ async function onCallCompleted(db: Db, agent: Record<string, any>, env: Env) {
 
   if (d.client_ref) await onCampaignCall(db, agent, d.client_ref, Number(d.duration_seconds ?? 0) > 0 ? "answered" : "no_answer", d.call_id);
   await chargeUsage(db, { workspaceId: agent.workspace_id, agentId: agent.id, agentKind: "calling", meter: d.client_ref ? "campaign_call_minutes" : "call_minutes", seconds: Number(d.duration_seconds ?? 0), refType: "call", refId: d.call_id });
-  await notify(db, agent.workspace_id, "call", `📞 Call ${direction === "inbound" ? "from" : "to"} ${contact?.name ?? phone ?? "a customer"}`, `${Math.max(1, Math.round(Number(d.duration_seconds ?? 0) / 60))} min · summary on the way`, "/app/calls");
+  await notify(db, agent.workspace_id, "call", `Call ${direction === "inbound" ? "from" : "to"} ${contact?.name ?? phone ?? "a customer"}`, `${Math.max(1, Math.round(Number(d.duration_seconds ?? 0) / 60))} min · summary on the way`, "/app/calls");
 
   // Summary, claims audit and handoff fallback run after we ack the engine.
   background(summarizeCall(db, agent, contact, call?.id ?? null, d, handoffByTool));

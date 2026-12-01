@@ -21,8 +21,7 @@ export function homeJsonLd(site: string): object[] {
     },
     {
       "@context": "https://schema.org", "@type": "FAQPage",
-      // Placeholder (TODO) answers stay out of structured data until they're written.
-      mainEntity: FAQ.filter((f) => !f.todo).map((f) => ({ "@type": "Question", name: f.q, acceptedAnswer: { "@type": "Answer", text: f.a } })),
+      mainEntity: FAQ.map((f) => ({ "@type": "Question", name: f.q, acceptedAnswer: { "@type": "Answer", text: f.a } })),
     },
   ];
 }

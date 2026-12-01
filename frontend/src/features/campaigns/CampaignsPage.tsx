@@ -62,7 +62,7 @@ export default function CampaignsPage() {
               return (
                 <button key={q.type} disabled={!n || Boolean(busy)} onClick={() => create(q.type)}
                   className={cn("surface group flex items-start gap-3 p-4 text-left transition-colors", n ? "hover:border-brand-500/60" : "opacity-60")}>
-                  <span className="text-xl">{q.emoji}</span>
+                  <q.icon className="mt-0.5 h-5 w-5 shrink-0 text-brand-600" aria-hidden />
                   <span className="min-w-0 flex-1">
                     <span className="block font-medium">{q.title}</span>
                     <span className="block text-xs text-muted-foreground">{q.hint}</span>
@@ -94,7 +94,7 @@ export default function CampaignsPage() {
                       <div className="flex items-center gap-4 text-sm sm:w-80">
                         <Progress value={(done / s.total) * 100} className="h-1.5 flex-1" />
                         <span className="tabular text-muted-foreground">{done}/{s.total}</span>
-                        <span className="tabular font-medium text-success">{s.converted} ✓</span>
+                        <span className="tabular font-medium text-success">{s.converted} converted</span>
                       </div>
                     )}
                   </Link>

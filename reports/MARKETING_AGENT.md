@@ -149,7 +149,7 @@ Write like the founder explaining the product to a busy salon owner: concrete, f
 - UK/international English spelling is fine; be consistent within a post.
 - At most one em dash per section. No rule-of-three slogans ("Faster. Smarter. Better."). No exclamation marks in headings.
 - **Banned words:** seamless, effortless, supercharge, unlock, revolutionize, game-changer, cutting-edge, leverage, harness, elevate, "in today's fast-paced world", "look no further", "dive into", "delve", "in conclusion", "robust", "empower".
-- No emoji in titles or headings. No hashtags.
+- **No emojis anywhere**: not in titles, headings, body text, alt text or tags. No hashtags.
 - Be honest about trade-offs (e.g. the phone needs to come online every few days). It builds trust.
 
 ---
