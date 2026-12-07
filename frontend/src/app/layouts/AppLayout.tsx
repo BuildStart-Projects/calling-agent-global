@@ -21,6 +21,8 @@ import { initials } from "@/lib/format";
 import { useNotifications } from "@/features/notifications/NotificationsPage";
 import { cn } from "@/lib/utils";
 import { CreditBanner, OutOfCreditsModal, WorkspaceBlocked } from "@/features/account/AccountGuards";
+import { LocalBanner, LocalEndedModal, LocalUsagePill } from "@/features/local/LocalUsage";
+import { useAuth as useAuthLocal } from "@/features/auth/AuthProvider";
 
 const COLLAPSE_KEY = "bs.sidebar.collapsed";
 
@@ -79,8 +81,7 @@ function ActiveLayout() {
 
         <div className="flex min-w-0 flex-1 flex-col">
           <TopBar onMenu={() => setMoreOpen(true)} />
-          <CreditBanner />
-          <OutOfCreditsModal />
+          <UsageGuards />
           <main className="flex-1 pb-24 sm:pb-8">
             <AnimatePresence mode="wait">
               <motion.div
@@ -223,7 +224,7 @@ function TopBar({ onMenu }: { onMenu: () => void }) {
         <Button asChild size="sm" variant="outline" className="hidden md:inline-flex">
           <Link to="/app/new"><Plus className="mr-1 h-4 w-4" />New agent</Link>
         </Button>
-        <CreditsPill />
+        <UsagePill />
         <Button variant="ghost" size="icon" aria-label="Notifications" asChild>
           <Link to="/app/notifications" className="relative"><Bell className="h-5 w-5" />{unread > 0 && <span className="absolute right-1.5 top-1.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-brand-500 px-1 text-[10px] font-semibold text-white">{unread > 9 ? "9+" : unread}</span>}</Link>
         </Button>
@@ -276,4 +277,15 @@ function TopBar({ onMenu }: { onMenu: () => void }) {
       </div>
     </header>
   );
+}
+
+/** Credits for global accounts (unchanged); package minutes/contacts for local accounts. */
+function UsageGuards() {
+  const { isLocal } = useAuthLocal();
+  return isLocal ? <><LocalBanner /><LocalEndedModal /></> : <><CreditBanner /><OutOfCreditsModal /></>;
+}
+
+function UsagePill() {
+  const { isLocal } = useAuthLocal();
+  return isLocal ? <LocalUsagePill /> : <CreditsPill />;
 }

@@ -18,3 +18,6 @@ export type FixedKey = keyof typeof FIXED;
 export function fill(template: string, vars: Record<string, string | undefined | null>): string {
   return template.replace(/\{\{(\w+)\}\}/g, (_, k) => vars[k] ?? "");
 }
+
+/** Local market (D14/D23): sent once per cycle to a new contact when the package's contact limit is reached. */
+export const CONTACT_LIMIT_MESSAGE = "Thanks for your message. We'll get back to you soon.";

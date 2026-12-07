@@ -22,12 +22,14 @@ serveHandler("billing", async (req) => {
   if (!m?.workspace) throw new HttpError(403, "forbidden", "Only the workspace owner or an admin can manage billing.");
   const ws = m.workspace as unknown as Record<string, any>;
   if (ws.status !== "active") throw new HttpError(403, ws.status === "pending_deletion" ? "workspace_deleting" : "workspace_suspended", ws.status === "pending_deletion" ? "This workspace is scheduled for deletion. Contact support to restore it." : "This workspace is suspended. Please contact support.");
+  // Local packages are managed by BuildStart (manual payment, superadmin renewal); no self-serve billing.
+  if (ws.market === "local") throw new HttpError(403, "not_available_for_local", "Your package is managed by BuildStart. Contact us to renew or change it.");
   const { data: sub } = await db.from("subscriptions").select("*").eq("workspace_id", ws.id).in("status", ["active", "trialing", "past_due"]).order("created_at", { ascending: false }).limit(1).maybeSingle();
   const { data: current } = await db.from("plans").select("*").eq("id", ws.plan_id).maybeSingle();
 
   switch (body.action) {
     case "change_plan": {
-      const { data: target } = await db.from("plans").select("*").eq("id", body.plan_id).eq("active", true).maybeSingle();
+      const { data: target } = await db.from("plans").select("*").eq("id", body.plan_id).eq("active", true).eq("market", "global").maybeSingle();
       if (!target) throw new HttpError(404, "not_found", "That plan isn't available.");
       if (target.id === ws.plan_id && !sub?.pending_plan_id && !sub?.cancel_at_period_end) return json(req, { status: "unchanged" });
 

@@ -7,7 +7,8 @@ import { livePreviewPcm, pcmToWav, truncateWords, wordCount } from "../_shared/v
 import { render, template } from "../_shared/templating.ts";
 import { PERSONA } from "../_shared/compiler.ts";
 import { sha256 } from "../_shared/compiler.ts";
-import { chargeUsage, hasCredits } from "../_shared/credits.ts";
+import { chargeUsage } from "../_shared/credits.ts";
+import { requireGate } from "../_shared/entitlements.ts";
 import { enforceRateLimit } from "../_shared/ratelimit.ts";
 import { publicUrl } from "../_shared/supabase.ts";
 import { aiGenerate, MODELS } from "../_shared/llm.ts";
@@ -60,7 +61,7 @@ serveHandler("voice-preview", async (req) => {
   const { data: hit } = await db.from("voice_preview_cache").select("storage_path").eq("hash", hash).maybeSingle();
   if (hit) return json(req, { url: await signed(db, hit.storage_path), cached: true });
 
-  if (!(await hasCredits(db, workspaceId, 0.1))) throw new HttpError(402, "out_of_credits", "You're out of credits. Top up or upgrade to preview more voices.");
+  await requireGate(db, workspaceId, "preview", 0.1, "You're out of credits. Top up or upgrade to preview more voices.");
   // Uncached previews are rate-limited per user per day (plan limit).
   const limit = Number((m as any)?.workspaces?.plans?.limits?.voice_preview_daily ?? 10);
   await enforceRateLimit(db, `voice-preview:${user.id}`, limit, 86_400, `You've reached today's preview limit (${limit}). Try again tomorrow or upgrade.`);
@@ -82,7 +83,7 @@ async function translate(db: Db, userId: string, workspaceId: string, p: z.infer
   const agentId = await ownAgent(db, workspaceId, p.agent_id);
   const { data: lang } = await db.from("languages").select("code,label").eq("code", p.language).eq("active", true).maybeSingle();
   if (!lang) throw new HttpError(400, "invalid", "Unknown language.");
-  if (!(await hasCredits(db, workspaceId, 0.01))) throw new HttpError(402, "out_of_credits", "You're out of credits. Top up or upgrade to keep going.");
+  await requireGate(db, workspaceId, "preview", 0.01, "You're out of credits. Top up or upgrade to keep going.");
   await enforceRateLimit(db, `preview-translate:${userId}`, 40, 3600, "Too many translations. Please wait a few minutes.");
 
   const { data: models } = await db.from("platform_settings").select("value").eq("key", "models").maybeSingle();

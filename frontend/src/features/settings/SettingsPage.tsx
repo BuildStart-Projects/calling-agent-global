@@ -209,7 +209,7 @@ function DataSection() {
 }
 
 function DangerSection({ name }: { name: string }) {
-  const { refresh } = useAuth();
+  const { refresh, isLocal } = useAuth();
   const [open, setOpen] = useState(false);
   const [confirm, setConfirm] = useState("");
   const [reason, setReason] = useState("");
@@ -227,7 +227,7 @@ function DangerSection({ name }: { name: string }) {
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
             <DialogTitle>Delete “{name}”?</DialogTitle>
-            <DialogDescription>Your agents go offline straight away. Paid credits aren't refunded. Export your data first if you need it.</DialogDescription>
+            <DialogDescription>{isLocal ? "Your agents go offline straight away. Your package isn't refunded. Export your data first if you need it." : "Your agents go offline straight away. Paid credits aren't refunded. Export your data first if you need it."}</DialogDescription>
           </DialogHeader>
           <div className="space-y-3">
             <Field label={`Type ${name} to confirm`}><Input value={confirm} onChange={(e) => setConfirm(e.target.value)} autoComplete="off" /></Field>

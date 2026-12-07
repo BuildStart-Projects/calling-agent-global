@@ -1,3 +1,4 @@
+import { LocalBillingPage } from "@/features/local/LocalPages";
 import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -22,7 +23,13 @@ const REASON_LABEL: Record<string, string> = { plan_grant: "Monthly credits", pl
 const money = (minor: number, cur = "USD") => new Intl.NumberFormat(undefined, { style: "currency", currency: cur.toUpperCase(), maximumFractionDigits: minor % 100 ? 2 : 0 }).format(minor / 100);
 const cr = (n: number) => new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 }).format(Number(n ?? 0));
 
+/** Local accounts get the package page; global accounts keep the existing page unchanged. */
 export default function BillingPage() {
+  const { isLocal } = useAuth();
+  return isLocal ? <LocalBillingPage /> : <GlobalBillingPage />;
+}
+
+function GlobalBillingPage() {
   const { workspace, wallet, refresh } = useAuth();
   const qc = useQueryClient();
   const [params, setParams] = useSearchParams();

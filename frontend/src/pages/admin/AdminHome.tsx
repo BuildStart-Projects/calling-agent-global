@@ -1,5 +1,5 @@
 import { Link, NavLink, Navigate, Route, Routes } from "react-router-dom";
-import { Bot, Coins, FileText, Gauge, Package, ScrollText, Settings, Users } from "lucide-react";
+import { Bot, Coins, FileText, Gauge, MapPin, Package, ScrollText, Settings, Users } from "lucide-react";
 import { Logo } from "@/components/brand/Logo";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -7,12 +7,14 @@ import { MfaGate } from "@/features/admin/shared";
 import { AgentsAdminPage, AuditPage, OverviewPage, WorkspacesPage } from "@/features/admin/AdminOps";
 import { CreditsPage, PlansPage } from "@/features/admin/AdminCatalog";
 import { PromptsPage, SettingsPage } from "@/features/admin/AdminSettings";
+import { LocalPackagesPage } from "@/features/admin/AdminLocal";
 
 const NAV = [
   { to: "overview", label: "Overview", icon: Gauge, el: <OverviewPage /> },
   { to: "users", label: "Users", icon: Users, el: <WorkspacesPage /> },
   { to: "agents", label: "Agents", icon: Bot, el: <AgentsAdminPage /> },
   { to: "plans", label: "Plans & packs", icon: Package, el: <PlansPage /> },
+  { to: "local-packages", label: "Local packages", icon: MapPin, el: <LocalPackagesPage /> },
   { to: "credits", label: "Credits & costs", icon: Coins, el: <CreditsPage /> },
   { to: "settings", label: "Settings", icon: Settings, el: <SettingsPage /> },
   { to: "prompts", label: "Prompts", icon: FileText, el: <PromptsPage /> },

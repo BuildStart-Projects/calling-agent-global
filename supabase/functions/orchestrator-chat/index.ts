@@ -8,7 +8,8 @@ import { template, render } from "../_shared/templating.ts";
 import { compactBlueprint, readiness, type AgentType, type KnowledgeSnapshot } from "../_shared/blueprint.ts";
 import { ORCHESTRATOR_TOOLS, actionSpecText, runOrchestratorTool, type ToolEvent } from "../_shared/orchestrator-tools.ts";
 import { Provenance } from "../_shared/provenance.ts";
-import { chargeUsage, hasCredits } from "../_shared/credits.ts";
+import { chargeUsage } from "../_shared/credits.ts";
+import { requireGate } from "../_shared/entitlements.ts";
 import { FIXED } from "../_shared/fixed-messages.ts";
 import { enforceRateLimit } from "../_shared/ratelimit.ts";
 import { PROTOCOL, type Envelope } from "../_shared/orchestrator-protocol.ts";
@@ -53,7 +54,7 @@ serveHandler("orchestrator-chat", async (req, { requestId }) => {
   // First onboarding session for the workspace's first agent is free (setting).
   const { count: agentCount } = await db.from("agents").select("id", { count: "exact", head: true }).eq("workspace_id", workspace.id).lt("created_at", agent.created_at);
   const free = Boolean(settings.first_agent_setup_free) && session.mode === "onboarding" && (agentCount ?? 0) === 0;
-  if (!free && !(await hasCredits(db, workspace.id, 0.05))) throw new HttpError(402, "out_of_credits", "You're out of credits. Top up or upgrade to keep going.");
+  if (!free) await requireGate(db, workspace.id, "orchestrator", 0.05, "You're out of credits. Top up or upgrade to keep going.");
 
   // ── stream ──
   const stream = new ReadableStream({

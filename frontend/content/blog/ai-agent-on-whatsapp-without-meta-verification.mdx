@@ -9,7 +9,125 @@ draft: true
 ---
 
 If you've searched for "WhatsApp AI assistant", most of what you found probably started with the same list: verify your business with Meta, sign up with a WhatsApp Business API provider, get a display name approved, get message templates approved. Each step has its own form and its own wait.
+i want to redesign the landing page (https://buildstart.io), think like a marketer and refine the current landing page.
 
+this an AI agent that answers WhatsApp voice calls and messages for small and medium scale businesses. You will also add a blog. The goal is a page that looks like a carefully designed SaaS product (think Linear, Cal.com, Resend, Attio): calm, specific, product-led. It must NOT look AI generated. Read this whole brief before touching code.
+
+Keep the existing stack. Do not add heavy dependencies. A markdown/MDX parser for the blog is fine.
+3. Write a plan inside /home/anuhas/programming/calling-agent-development/calling-agent-global/reports/UI_PLAN.md the section list, the components you'll create or change, and the blog architecture. Then implement it.
+4. Do not change pricing numbers, plan features, auth flows, or signup URLs.
+
+## 1. Product facts (the only source of truth; do not invent anything else)
+- One AI agent that handles BOTH WhatsApp voice calls AND WhatsApp text messages.
+- INBOUND CALLS: answers incoming WhatsApp voice calls 24/7 with a natural voice in any language. 30 voices to choose from. Default language, and it switches when the customer does. Every call is recorded, transcribed, summarised and searchable.
+- OUTBOUND CALL CAMPAIGNS: the AI calls a list of customers on WhatsApp. Import numbers from Excel, PDF or even a photo, or pick a segment ("everyone who inquired yesterday", "missed callers", "tomorrow's bookings", "win back old customers"). It only calls inside the hours you choose. Retries, opt-outs and live progress are built in. It books people in and reports how each call went.
+- MESSAGES: replies on WhatsApp using your prices, hours and policies.
+- Books appointments (checks real availability, no double bookings). Takes orders (correct totals, delivery fees, payment instructions). Captures and qualifies leads with a summary. Sends you a WhatsApp alert when a customer wants a human.
+- CONNECTION: scan a QR code, the same way you link WhatsApp Web. You keep your own number. NO Meta business verification, NO WhatsApp Business API application, NO waiting for approval.
+- SETUP: under 5 minutes, and the agent goes live on your WhatsApp right after.
+  Steps: (1) describe your business by chatting with our AI or uploading your price list, (2) pick a voice and language and hear samples, (3) scan the QR code. Live.
+  Replace every "10 minutes" on the site (including meta tags) with "under 5 minutes". Store it in ONE constant.
+- Built for: salons & spas, plumbers & electricians, clinics & dental, restaurants, shops, tutors & trainers.
+- Pricing: keep exactly what is in now
+
+## 2. The positioning
+The page has to make three things obvious within 10 seconds, in this order of emphasis:
+1. It answers WhatsApp CALLS, not just chats, and it can also MAKE calls as a campaign.
+2. No Meta verification. Scan a QR code and you're connected.
+3. Live in under 5 minutes.
+Everything else (bookings, orders, leads, handoff, languages, recordings) is supporting detail.
+
+## 3. Section-by-section spec (top to bottom)
+
+NAV: Logo · Features · How it works · Pricing · Blog · FAQ, with Log in and Start free on the right. Sticky, white with a subtle bottom border on scroll. Mobile: a clean slide-down menu.
+
+HERO (split layout, left aligned, not centered):
+- Remove the sparkle badge.
+- Headline direction: "An AI agent that picks up your WhatsApp calls." (You may refine it, but it must say calls + WhatsApp, without hype.)
+- Subtext direction: "It answers voice calls and messages, books appointments, takes orders, and calls your customers back in bulk. Scan a QR code to connect. No Meta verification, live in under 5 minutes."
+- CTAs: primary "Create your agent free", secondary "Hear a real call" (scrolls to the audio demo).
+- Under the CTAs, a quiet single line: "Free plan · No card · Works with your current WhatsApp number".
+- RIGHT SIDE: the phone mockup is currently EMPTY. Fix it. Build in HTML/CSS (not an image) a realistic WhatsApp UI that loops slowly:
+  incoming WhatsApp voice call → "AI agent answered" → live transcript lines appear → "Booking confirmed · Tue 3:00 PM".
+  Add a small segmented toggle above or below the phone: "Calls | Messages". Messages shows a WhatsApp chat thread instead.
+  Use realistic sample data (a salon, a customer name, real-looking times). Pause the animation for prefers-reduced-motion.
+
+BUILT-FOR STRIP: keep it, but quieter. Plain text with small icons, no card styling.
+
+HEAR IT (audio demo): 2–3 short call recordings, e.g. "Salon booking (0:42)", "Restaurant order (1:05)", "Outbound reminder call (0:30)". Each has a play button, a waveform or progress bar, and a synced or expandable transcript. Use placeholder audio files at /public/audio/*.mp3 with TODO comments. I will supply the real recordings.
+
+CALLS, BOTH DIRECTIONS (the main differentiator section, two halves):
+- Inbound: "Every WhatsApp call gets picked up." Visual: a call log UI showing answered calls with duration, outcome tags (Booked, Order, Lead, Handoff) and a summary preview.
+- Outbound campaigns: "Then it calls your customers for you." Reuse the existing campaign content (import from Excel/PDF/photo, calling hours, retries, opt-outs, live progress), but show a real campaign dashboard UI: campaign name, progress bar (e.g. 64/100 called), live statuses per contact (Calling…, Booked, No answer – retry 2:30 PM, Opted out). Keep the 4 segment presets as clickable chips.
+- Call out somewhere small but clear that most WhatsApp bots only do text.
+
+NO META VERIFICATION (comparison section): two columns.
+- "The usual WhatsApp Business API route": Meta business verification, signing up with a provider, display name approval, message template approval, waiting for each step.
+- "BuildStart": open the dashboard, scan the QR code, done.
+Stay factual and generic. Do not name competitors, and do not invent day counts or percentages.
+
+SETUP IN UNDER 5 MINUTES (replaces the "1 2 3" cards): a horizontal timeline with timestamps (0:00 Tell us about your business → ~2:00 Pick a voice → ~4:00 Scan the QR code → Live). Each step shows a small, real-looking UI fragment (a chat with the setup AI, a voice picker with play buttons, a QR code panel), not an icon in a green square.
+
+EVERYTHING ELSE IT DOES: replace the uniform 8-card icon grid with a bento layout of mixed tile sizes. Bigger tiles (bookings, orders) get small UI visuals. Smaller tiles (handoff alerts, languages, recordings & transcripts, lead capture) can be text-only. No icon-in-a-box on every tile.
+
+SOCIAL PROOF: build a testimonial/logo component but render it ONLY if real data exists in a config file. Leave the config empty with a TODO. Never invent testimonials, customer names, logos, ratings or usage stats.
+
+PRICING: keep the data. Restyle it to match the new system. Solid buttons, no gradient, no glow. A subtle "Most popular" label is fine. Add a small "What's a credit?" tooltip. I don't know the exact credit conversion, so leave a clearly marked TODO with placeholder text and do not guess. Keep the top-up note.
+
+FROM THE BLOG (homepage section): the 3 latest published posts as cards (cover image optional, category tag, title, 2-line excerpt, date, reading time). The ENTIRE card is a link to the post. The section heading row has a "Read all posts →" link to /blog. Add "Blog" to the nav and footer.
+
+FAQ: keep the existing questions and add:
+- "Do I need Meta / WhatsApp Business API verification?"
+- "Can the agent make outbound calls?"
+- "How do WhatsApp voice calls work with the agent?"
+- "What is a credit?" (TODO answer)
+- "Is my customers' data safe?" (TODO answer)
+Fix the focus style: the first question currently shows as underlined. Use an accessible accordion (button + aria-expanded). Add FAQPage JSON-LD.
+
+FINAL CTA: keep the idea, but drop the green glow. Use a calm dark or neutral band, one headline, one button, and the "under 5 minutes · no Meta verification" line.
+
+FOOTER: columns for Product (Features, Pricing, Campaigns), Resources (Blog, FAQ), Company (Contact, a WhatsApp us link), and Legal (Terms, Privacy), plus the copyright.
+
+## 4. Make it look human-designed (strict rules)
+- Layout variety: never stack more than two "eyebrow + centered headline + subtitle + grid" sections in a row. Mix left-aligned, split, full-width and asymmetric layouts. Remove most eyebrow labels.
+- Color: one accent (the existing brand green) used sparingly, mostly for primary buttons, key states and small highlights. Neutral grays for everything else. NO gradients on buttons or text, NO glow shadows, NO blurred color blobs, NO sparkle/magic icons.
+- Depth: 1px neutral borders, one consistent radius scale (e.g. 8/12/16px). Shadows only on floating product mockups.
+- Typography: one sans family (keep the current one if it's good), tight but readable headline tracking, body 16–18px, line length ≤ 70ch. Headline sizes should vary by importance. Not every headline is the same giant size, and not every headline ends with a period.
+- Product UI over illustration: every major section shows a piece of the actual product, built in HTML/CSS with realistic data.
+- Motion: subtle and purposeful (fade/slide 150–300ms, the hero loop). No bouncing, no parallax overload. Respect prefers-reduced-motion.
+- At most one dark section besides the final CTA.
+
+## 5. Copy voice rules
+- Write like a founder explaining the product to a salon owner. Concrete nouns, real scenarios, plain words.
+- Banned: seamless, effortless, supercharge, unlock, revolutionize, game-changer, cutting-edge, leverage, harness, elevate, "in today's fast-paced world".
+- No rule-of-three slogans. At most one em dash per section. Vary sentence length.
+- Every claim must come from Section 1. If something seems missing, add a TODO. Do not invent it.
+
+## 6. Blog
+- Content: Markdown/MDX files in /content/blog/*.mdx with frontmatter: title, description, date, updated?, author, tags, cover?, draft (boolean). Drafts are hidden in production builds.
+- /blog: list of posts (newest first) with a tag filter, cards with the same style as the homepage section, and pagination after 12 posts.
+- /blog/[slug]: comfortable reading typography (prose, max ~68ch), title, date, reading time, author, an optional table of contents for long posts, related posts (by tag), and a soft CTA box at the end ("Try BuildStart free – live in under 5 minutes").
+- SEO: per-page metadata, canonical URLs, Open Graph images (generated dynamically if the framework supports it), Article JSON-LD, sitemap.xml including posts, and an RSS feed at /blog/rss.xml.
+- Seed 3 posts with draft: true, useful and specific, with no made-up stats or customer stories:
+  1. "How to put an AI agent on WhatsApp without Meta verification"
+  2. "Outbound WhatsApp call campaigns: reminders, follow-ups and win-backs"
+  3. "WhatsApp Business API vs QR connect: what small businesses should know"
+  Add a top comment in each file: "DRAFT – needs founder review before publishing".
+- The homepage blog section only shows non-draft posts. Hide the section gracefully if there are none.
+
+## 7. Technical quality bar
+- Fully responsive: test at 375, 768, 1024, 1280 and 1440px. The hero phone must look good on mobile (stack below the copy and scale down).
+- Accessibility: semantic landmarks, one h1, a logical heading order, visible focus states, alt text, aria labels on icon buttons, color contrast AA, keyboard-usable accordion/tabs/audio players.
+- Performance: Lighthouse ≥ 95 for Performance, Accessibility, Best Practices and SEO on mobile. Lazy-load below-the-fold media, optimize images, and avoid layout shift.
+- Update the site meta title/description/OG to mention calls, campaigns, no Meta verification and under 5 minutes.
+- Add analytics-ready data attributes on all CTAs (data-cta="hero-primary", etc.).
+
+## 8. Before you finish
+1. Run the build, lint and type check. Fix all errors.
+2. Take screenshots of the full page at mobile and desktop widths, review them against Section 4, and fix anything that looks templated.
+3. Click every link (nav anchors, blog cards, "Read all posts", CTAs, footer) and confirm each one works.
+4. Search the codebase for "10 minutes", lorem ipsum and leftover placeholder copy.
+5. Report back with what changed, the screenshots, and a checklist of every TODO I need to fill: audio files, credit explanation, testimonials, data-safety answer, blog review, real product screenshots if any.
 That route exists for good reasons, and some businesses need it. But if you run a salon, a clinic or a small shop and you simply want calls and messages answered, there's a shorter way. This guide walks through it.
 
 ## The short version

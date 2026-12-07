@@ -40,7 +40,7 @@ export function usePublicPricing() {
     initialDataUpdatedAt: 0, // refresh in the background so price changes show without a rebuild
     queryFn: async () => {
       const [plans, packs] = await Promise.all([
-        supabase.from("plans").select("id,key,name,tagline,price_minor,currency,interval,monthly_credits,features,badge,cta_label,sort").eq("active", true).order("sort"),
+        supabase.from("plans").select("id,key,name,tagline,price_minor,currency,interval,monthly_credits,features,badge,cta_label,sort").eq("active", true).eq("market", "global").order("sort"),
         supabase.from("topup_packs").select("id,name,credits,price_minor,currency,validity_days,badge,sort").eq("active", true).order("sort"),
       ]);
       if (plans.error) throw plans.error;

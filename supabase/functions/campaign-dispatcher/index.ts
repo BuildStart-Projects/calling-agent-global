@@ -4,6 +4,7 @@ import { serviceClient } from "../_shared/supabase.ts";
 import { isServiceOrCron } from "../_shared/cron.ts";
 import { engine } from "../_shared/engine.ts";
 import { hasCredits } from "../_shared/credits.ts";
+import { claimContact, getMarket, localState, type LocalState } from "../_shared/entitlements.ts";
 import { notify } from "../_shared/runtime-tools.ts";
 import { agentProfile, fillVars, firstName, inCallingWindow, platformSetting, renderCampaignContext, type Schedule } from "../_shared/campaigns.ts";
 
@@ -38,7 +39,14 @@ serveHandler("campaign-dispatcher", async (req, { requestId }) => {
     try {
       if (s.end_at && new Date(s.end_at) < now) { await finish(c, "Campaign ended at its scheduled end time."); continue; }
       if (agent.wa_status !== "connected" || !agent.engine_session_id) { await pause("agent_offline", `“${c.name}” paused`, "WhatsApp is disconnected. Reconnect it, then resume the campaign."); continue; }
-      if (!(await hasCredits(db, c.workspace_id, 1))) { await pause("no_credits", `“${c.name}” paused`, "You're out of credits. Top up or upgrade, then resume."); continue; }
+      // Local packages (minutes, renewal day) vs global credits. The global line is unchanged.
+      const market = await getMarket(db, c.workspace_id);
+      let local: LocalState | null = null;
+      if (market === "local") {
+        local = await localState(db, c.workspace_id);
+        if (!local.active) { await pause("cycle_ended", `“${c.name}” paused`, "Your package has ended. Contact BuildStart to renew it, then resume."); continue; }
+        if ((local.call_seconds_remaining ?? 0) <= 0) { await pause("minutes_exhausted", `“${c.name}” paused`, "You've used all your call minutes. Contact BuildStart to add more, then resume."); continue; }
+      } else if (!(await hasCredits(db, c.workspace_id, 1))) { await pause("no_credits", `“${c.name}” paused`, "You're out of credits. Top up or upgrade, then resume."); continue; }
 
       // Failure-rate guard over the most recent attempts.
       const { data: recent } = await db.from("campaign_targets").select("status").eq("campaign_id", c.id).gt("attempts", 0).not("status", "in", "(queued,notified,calling)").order("last_attempt_at", { ascending: false }).limit(safety.failure_window);
@@ -71,7 +79,11 @@ serveHandler("campaign-dispatcher", async (req, { requestId }) => {
 
         // Optional heads-up message, then dial after the lead time.
         if (s.pre_call_message?.enabled && !t.pre_call_sent_at && t.attempts === 0) {
-          try { await engine.sendText(agent.engine_session_id, t.phone_e164, fillVars(s.pre_call_message.text ?? "", vars)); } catch (e) { console.error(JSON.stringify({ where: "pre_call", error: String(e) })); }
+          try {
+            // Local: the heads-up message counts as a contact; skip it (the call still goes ahead) if the limit is reached.
+            const allowed = market === "global" || (Boolean(t.contact_id) && await claimContact(db, c.workspace_id, t.contact_id, "campaign_pre_call"));
+            if (allowed) await engine.sendText(agent.engine_session_id, t.phone_e164, fillVars(s.pre_call_message.text ?? "", vars));
+          } catch (e) { console.error(JSON.stringify({ where: "pre_call", error: String(e) })); }
           await db.from("campaign_targets").update({ status: "notified", pre_call_sent_at: now.toISOString(), next_attempt_at: new Date(Date.now() + (s.pre_call_message.lead_minutes ?? 10) * 60_000).toISOString() }).eq("id", t.id);
           stats.notified++; continue;
         }
@@ -83,7 +95,9 @@ serveHandler("campaign-dispatcher", async (req, { requestId }) => {
         try {
           const r = await engine.startCall(agent.engine_session_id, {
             phone: t.phone_e164, client_ref: t.id, greeting: fillVars(c.opening_line ?? "", vars),
-            context: await renderCampaignContext(db, c, t, profile.name), max_call_seconds: s.max_call_seconds ?? 300,
+            context: await renderCampaignContext(db, c, t, profile.name),
+            // Local: never longer than the minutes left in the package (global unchanged).
+            max_call_seconds: local ? Math.max(1, Math.min(s.max_call_seconds ?? 300, local.call_seconds_remaining ?? 0)) : s.max_call_seconds ?? 300,
           });
           await db.from("campaign_targets").update({ last_call_id: r.call_id ?? null }).eq("id", t.id);
           await db.from("campaigns").update({ last_dial_at: new Date().toISOString() }).eq("id", c.id);

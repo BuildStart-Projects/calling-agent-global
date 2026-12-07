@@ -1,4 +1,5 @@
 // Usage: credits by agent kind per day, totals per agent and campaign, credit history. Never tokens, minutes or rates.
+import { LocalUsagePage } from "@/features/local/LocalPages";
 import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
@@ -26,7 +27,13 @@ const RANGES = [7, 30, 90] as const;
 const REASON: Record<string, string> = { plan_grant: "Monthly credits added", plan_expiry: "Unused monthly credits expired", topup: "Top-up", topup_expiry: "Top-up credits expired", bonus: "Bonus", admin_adjust: "Adjustment by BuildStart", refund_clawback: "Refund", debt_settled: "Balance settled" };
 const cr = (n: number) => formatCredits(Math.round(n * 100) / 100);
 
+/** Local accounts get the package page; global accounts keep the existing page unchanged. */
 export default function UsagePage() {
+  const { isLocal } = useAuth();
+  return isLocal ? <LocalUsagePage /> : <GlobalUsagePage />;
+}
+
+function GlobalUsagePage() {
   const { workspace, wallet } = useAuth();
   const { data: agents } = useAgents();
   const [days, setDays] = useState<(typeof RANGES)[number]>(30);

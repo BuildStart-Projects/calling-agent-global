@@ -4,7 +4,8 @@ import { serveHandler, HttpError, json, readJson } from "../_shared/http.ts";
 import { requireAgentAccess } from "../_shared/supabase.ts";
 import { runMessagingTurn } from "../_shared/messaging-agent.ts";
 import { compileAgent } from "../_shared/compile-agent.ts";
-import { chargeUsage, hasCredits } from "../_shared/credits.ts";
+import { chargeUsage } from "../_shared/credits.ts";
+import { requireGate } from "../_shared/entitlements.ts";
 import { enforceRateLimit } from "../_shared/ratelimit.ts";
 
 const Body = z.object({ agent_id: z.string().uuid(), message: z.string().trim().max(2000).optional(), reset: z.boolean().optional() });
@@ -28,7 +29,7 @@ serveHandler("playground-chat", async (req) => {
     return json(req, { reset: true });
   }
   if (!body.message) throw new HttpError(400, "invalid", "Type a message to test.");
-  if (!(await hasCredits(db, workspace.id, 0.05))) throw new HttpError(402, "out_of_credits", "You're out of credits. Top up to keep testing.");
+  await requireGate(db, workspace.id, "playground", 0.05, "You're out of credits. Top up to keep testing.");
 
   const { data: bp } = await db.from("agent_blueprints").select("pending_compile").eq("agent_id", agent.id).single();
   const { data: cfg } = await db.from("channel_configs").select("compiled_prompt").eq("agent_id", agent.id).eq("channel", "messaging").single();

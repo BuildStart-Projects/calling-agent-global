@@ -15,7 +15,7 @@ import { useAgents } from "@/features/agents/useAgents";
 import { cn } from "@/lib/utils";
 
 type Convo = {
-  id: string; agent_id: string; ai_paused: boolean; paused_by: string | null; paused_until: string | null; needs_attention: boolean;
+  id: string; agent_id: string; ai_paused: boolean; paused_by: string | null; paused_until: string | null; needs_attention: boolean; limit_notice_at?: string | null;
   last_message_at: string; last_message_preview: string | null; unread_count: number; is_test: boolean;
   contact: { id: string; name: string | null; push_name: string | null; phone_e164: string | null; do_not_contact: boolean };
 };
@@ -165,7 +165,9 @@ function Thread({ convo, onBack }: { convo: Convo; onBack: () => void }) {
         ))}
         <div ref={end} />
       </div>
-      {convo.needs_attention && <div className="flex items-center gap-2 border-t bg-warning/10 px-4 py-2 text-xs"><AlertTriangle className="h-3.5 w-3.5 text-warning" />This customer wants to talk to a person.</div>}
+      {convo.needs_attention && <div className="flex items-center gap-2 border-t bg-warning/10 px-4 py-2 text-xs"><AlertTriangle className="h-3.5 w-3.5 text-warning" />{convo.limit_notice_at && convo.ai_paused !== true && !convo.paused_by
+        ? "Contact limit reached: this customer got the \"we'll get back to you\" message. Reply here, or ask BuildStart to add contacts."
+        : "This customer wants to talk to a person."}</div>}
       <div className="flex items-end gap-2 border-t p-3">
         <Textarea value={text} onChange={(e) => setText(e.target.value)} rows={1} placeholder="Reply as yourself — the AI pauses for this chat" className="max-h-32 min-h-[44px] resize-none"
           onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } }} />

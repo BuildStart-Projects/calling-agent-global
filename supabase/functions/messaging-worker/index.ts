@@ -5,6 +5,8 @@ import { serviceClient } from "../_shared/supabase.ts";
 import { engine } from "../_shared/engine.ts";
 import { runMessagingTurn } from "../_shared/messaging-agent.ts";
 import { chargeUsage, hasCredits } from "../_shared/credits.ts";
+import { claimContact, getMarket, localState } from "../_shared/entitlements.ts";
+import { CONTACT_LIMIT_MESSAGE } from "../_shared/fixed-messages.ts";
 import { aiGenerate, MODELS } from "../_shared/llm.ts";
 import { template } from "../_shared/templating.ts";
 import { notify } from "../_shared/runtime-tools.ts";
@@ -64,7 +66,15 @@ async function handleConversation(db: Db, b: { conversation_id: string; agent_id
     agent.wa_status !== "connected" || !agent.engine_session_id ? "whatsapp_disconnected" :
     paused ? "ai_paused" : null;
   if (skipReason) return finish(db, b.queue_ids, "skipped", skipReason);
-  if (!(await hasCredits(db, ws.id, 0.05))) {
+  if (ws.market === "local") {
+    // Local package (reports/LOCAL_INTEGRATION.md §6.3): needs an active cycle and a contact slot for this person.
+    const st = await localState(db, ws.id);
+    if (!st.active) return finish(db, b.queue_ids, "skipped", "cycle_ended");
+    if (!convo.is_test && !(await claimContact(db, ws.id, contact.id, "ai_reply"))) {
+      await sendLimitNoticeOnce(db, ws.id, agent, convo, contact);
+      return finish(db, b.queue_ids, "skipped", "contact_limit");
+    }
+  } else if (!(await hasCredits(db, ws.id, 0.05))) {
     await notifyOnce(db, ws.id, "credits", "Out of credits", "Your Messaging Agent stopped replying because you're out of credits.");
     return finish(db, b.queue_ids, "skipped", "out_of_credits");
   }
@@ -91,6 +101,45 @@ async function handleConversation(db: Db, b: { conversation_id: string; agent_id
   await chargeUsage(db, { workspaceId: ws.id, agentId: agent.id, agentKind: "messaging", meter: "messaging_tokens", usage: result.usage, refType: "conversation", refId: convo.id });
   await finish(db, b.queue_ids, "done");
   await maybeSummarize(db, convo, ws.id, agent.id);
+}
+
+/**
+ * Local only (D14/D23): one fixed "we'll get back to you" message per contact per cycle once the contact limit is reached.
+ * The text is translated into the agent's language once and cached on the messaging channel config. Not counted as a contact.
+ */
+async function sendLimitNoticeOnce(db: Db, workspaceId: string, agent: Record<string, any>, convo: Record<string, any>, contact: Record<string, any>) {
+  const { data: first } = await db.rpc("local_limit_notice_once", { ws: workspaceId, p_contact: contact.id });
+  await db.from("conversations").update({ limit_notice_at: new Date().toISOString(), needs_attention: true }).eq("id", convo.id);
+  await notifyOnce(db, workspaceId, "contact_limit", "Contact limit reached",
+    "New customers are getting a short \"we'll get back to you\" message instead of an AI reply. Contact BuildStart to add more contacts.");
+  if (!first) return;
+  const text = await limitMessage(db, agent.id);
+  const to = contact.phone_e164 ?? contact.wa_jid;
+  try {
+    const sent = await engine.sendText(agent.engine_session_id, to, text);
+    await db.from("messages").insert({ conversation_id: convo.id, direction: "out", sender: "system", type: "text", text, wa_message_id: sent.message_id ?? null, status: "sent" });
+  } catch (e) {
+    console.error(JSON.stringify({ where: "limit_notice", error: String(e) }));
+  }
+}
+
+async function limitMessage(db: Db, agentId: string): Promise<string> {
+  const { data: cfg } = await db.from("channel_configs").select("language,limit_message").eq("agent_id", agentId).eq("channel", "messaging").maybeSingle();
+  if (cfg?.limit_message) return cfg.limit_message;
+  const lang = cfg?.language ?? "si-LK";
+  let text = CONTACT_LIMIT_MESSAGE;
+  if (!lang.startsWith("en")) {
+    try {
+      const { data: l } = await db.from("languages").select("label").eq("code", lang).maybeSingle();
+      const res = await aiGenerate({ model: MODELS.light, temperature: 0.2, maxTokens: 120, messages: [
+        { role: "system", content: `Translate the user's text into ${l?.label ?? lang}. Keep it short, polite and natural for a WhatsApp message. Reply with only the translation.` },
+        { role: "user", content: CONTACT_LIMIT_MESSAGE },
+      ] });
+      text = res.text.trim().split("\n").find(Boolean)?.replace(/^["'“”]+|["'“”]+$/g, "").trim() || CONTACT_LIMIT_MESSAGE;
+    } catch { /* fall back to English */ }
+  }
+  await db.from("channel_configs").update({ limit_message: text }).eq("agent_id", agentId).eq("channel", "messaging");
+  return text;
 }
 
 /** WhatsApp messages over ~1,000 chars are split at paragraph boundaries. */

@@ -13,9 +13,10 @@ import { useAgents, type AgentSummary } from "@/features/agents/useAgents";
 import { formatCredits } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { SETUP_TIME } from "@/config/marketing";
+import { LandlineCard, LocalUsageWidget } from "@/features/local/LocalUsage";
 
 export default function DashboardPage() {
-  const { user, wallet, emailVerified } = useAuth();
+  const { user, wallet, emailVerified, isLocal } = useAuth();
   const { data: agents, isLoading } = useAgents();
   const first = (user?.user_metadata?.full_name as string | undefined)?.split(" ")[0];
   const hour = new Date().getHours();
@@ -48,7 +49,7 @@ export default function DashboardPage() {
               </div>
             </div>
             <div className="space-y-6">
-              <CreditsWidget total={wallet?.total ?? 0} />
+              {isLocal ? <><LocalUsageWidget /><LandlineCard /></> : <CreditsWidget total={wallet?.total ?? 0} />}
               <SetupChecklist agent={agents[0]!} emailVerified={emailVerified} />
             </div>
           </div>

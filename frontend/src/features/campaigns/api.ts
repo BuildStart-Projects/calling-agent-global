@@ -81,6 +81,7 @@ export const STATUS_STYLE: Record<Campaign["status"], string> = {
 };
 export const PAUSE_REASON: Record<string, string> = {
   user: "Paused by you", no_credits: "Paused — out of credits", agent_offline: "Paused — WhatsApp disconnected", failure_rate: "Paused — too many failed calls", admin: "Paused by BuildStart support",
+  cycle_ended: "Paused: package ended", minutes_exhausted: "Paused: call minutes used up",
 };
 export const OUTCOME_LABEL: Record<string, string> = {
   booked: "Booked", ordered: "Ordered", interested: "Interested", not_interested: "Not interested", callback_requested: "Call back later",

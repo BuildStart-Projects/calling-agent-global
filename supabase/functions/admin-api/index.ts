@@ -5,6 +5,9 @@ import { requirePlatformAdmin } from "../_shared/supabase.ts";
 import { compileAgent } from "../_shared/compile-agent.ts";
 import { stripe } from "../_shared/stripe.ts";
 import { syncCreditPause } from "../_shared/credit-pause.ts";
+import { encryptSecret } from "../_shared/landline-crypto.ts";
+import { localState } from "../_shared/entitlements.ts";
+import { resumeLocal } from "../_shared/local-usage.ts";
 
 const money = z.number().int().min(0).max(10_000_000);
 const Feature = z.object({ label: z.string().min(1).max(120), included: z.boolean().default(true), highlight: z.boolean().optional() });
@@ -13,14 +16,42 @@ const Plan = z.object({
   price_minor: money, currency: z.string().length(3).default("USD"), monthly_credits: z.number().min(0).max(1_000_000),
   limits: z.record(z.number().int().min(0).max(1_000_000)), features: z.array(Feature).max(20), badge: z.string().max(30).nullable().optional(),
   cta_label: z.string().max(40).nullable().optional(), active: z.boolean(), sort: z.number().int().min(0).max(100),
+  market: z.enum(["global", "local"]).default("global"),
 });
 const Pack = z.object({
   id: z.string().uuid().optional(), name: z.string().min(1).max(40), credits: z.number().positive().max(1_000_000), price_minor: money.refine((v) => v > 0),
   currency: z.string().length(3).default("USD"), validity_days: z.number().int().min(1).max(1825), badge: z.string().max(30).nullable().optional(), active: z.boolean(), sort: z.number().int().min(0).max(100),
 });
-const SETTINGS = ["feature_flags", "campaign_safety", "models", "support", "orchestrator"] as const;
+const SETTINGS = ["feature_flags", "campaign_safety", "models", "support", "orchestrator", "landline"] as const;
+
+// ── Local market (reports/LOCAL_INTEGRATION.md §9) ──
+const Payment = z.object({
+  amount_minor: z.number().int().min(0).max(1_000_000_000), currency: z.string().length(3).default("LKR"),
+  method: z.enum(["cash", "bank_transfer", "card", "other"]), reference: z.string().max(120).optional(), note: z.string().max(300).optional(),
+}).optional();
+const Landline = z.object({
+  extension: z.string().regex(/^[A-Za-z0-9._-]{1,64}$/, "Extension can only contain letters, numbers, dot, dash and underscore."),
+  password: z.string().min(1).max(200).optional(),          // omitted on edit = keep the saved one
+  caller_id: z.string().trim().min(3).max(30),
+  max_calls: z.number().int().min(1).max(10),
+  enabled: z.boolean().default(true),
+});
+const Password = z.string().min(10, "Use at least 10 characters.").max(72);
 
 const Body = z.discriminatedUnion("action", [
+  z.object({ action: z.literal("create_local_account"), email: z.string().email().max(200), password: Password, full_name: z.string().trim().min(2).max(80),
+    business_name: z.string().trim().min(2).max(80), package_id: z.string().uuid(), payment: Payment, landline: Landline.optional() }),
+  z.object({ action: z.literal("renew_cycle"), workspace_id: z.string().uuid(), package_id: z.string().uuid().optional(), payment: Payment }),
+  z.object({ action: z.literal("add_allowance"), workspace_id: z.string().uuid(), kind: z.enum(["minutes", "contacts"]), amount: z.number().int().refine((v) => v !== 0 && Math.abs(v) <= 100_000),
+    note: z.string().trim().min(3).max(300), payment: Payment }),
+  z.object({ action: z.literal("edit_cycle_limits"), workspace_id: z.string().uuid(), call_minutes: z.number().int().min(0).max(1_000_000).optional(),
+    wa_contacts: z.number().int().min(0).max(1_000_000).optional(), note: z.string().trim().min(3).max(300) }),
+  z.object({ action: z.literal("set_market"), workspace_id: z.string().uuid(), market: z.enum(["global", "local"]), package_id: z.string().uuid().optional(),
+    confirm_name: z.string(), reason: z.string().trim().min(3).max(300) }),
+  z.object({ action: z.literal("reset_password"), workspace_id: z.string().uuid(), password: Password }),
+  z.object({ action: z.literal("set_landline"), workspace_id: z.string().uuid(), landline: Landline }),
+  z.object({ action: z.literal("set_landline_agent"), workspace_id: z.string().uuid(), agent_id: z.string().uuid() }),
+  z.object({ action: z.literal("local_account"), workspace_id: z.string().uuid() }),
   z.object({ action: z.literal("adjust_credits"), workspace_id: z.string().uuid(), amount: z.number().refine((v) => v !== 0 && Math.abs(v) <= 100_000), note: z.string().min(3).max(300), expires_days: z.number().int().min(1).max(1825).nullable().optional() }),
   z.object({ action: z.literal("set_workspace_status"), workspace_id: z.string().uuid(), status: z.enum(["active", "suspended"]), note: z.string().max(300).optional() }),
   z.object({ action: z.literal("set_plan"), workspace_id: z.string().uuid(), plan_id: z.string().uuid(), note: z.string().max(300).optional() }),
@@ -45,6 +76,7 @@ serveHandler("admin-api", async (req) => {
 
   switch (body.action) {
     case "adjust_credits": {
+      if ((await db.from("workspaces").select("market").eq("id", body.workspace_id).single()).data?.market === "local") throw new HttpError(409, "local_account", "Local accounts use minutes and contacts. Use Add minutes / Add contacts.");
       const before = must(await db.from("wallet_balance").select("total").eq("workspace_id", body.workspace_id).single()) as { total: number };
       if (body.amount > 0) {
         must(await db.rpc("grant_credits", { ws: body.workspace_id, p_kind: "adjustment", p_amount: body.amount, p_expires_at: body.expires_days ? new Date(Date.now() + body.expires_days * 86_400_000).toISOString() : null, p_reason: "admin_adjust", p_source_ref: `admin:${user.id}`, p_note: body.note }));
@@ -73,6 +105,8 @@ serveHandler("admin-api", async (req) => {
       return json(req, { ok: true });
     }
     case "set_plan": {
+      if ((await db.from("workspaces").select("market").eq("id", body.workspace_id).single()).data?.market === "local") throw new HttpError(409, "local_account", "Local accounts change package by renewing. Use Renew.");
+      if ((await db.from("plans").select("market").eq("id", body.plan_id).single()).data?.market === "local") throw new HttpError(400, "local_package", "That's a local package. Use Switch market to move this account to local.");
       const before = must(await db.from("workspaces").select("plan_id,plan_period_start,plan_period_end").eq("id", body.workspace_id).single());
       const start = new Date(); const end = new Date(start); end.setUTCMonth(end.getUTCMonth() + 1);
       must(await db.rpc("start_plan_period", { ws: body.workspace_id, p_plan: body.plan_id, p_start: start.toISOString(), p_end: end.toISOString(), p_source_ref: `admin:${user.id}` }));
@@ -82,6 +116,12 @@ serveHandler("admin-api", async (req) => {
     case "upsert_plan": {
       const { id, ...p } = body.plan;
       const before = id ? must(await db.from("plans").select("*").eq("id", id).single()) : null;
+      if (before && (before as any).market !== p.market) throw new HttpError(400, "market_locked", "A plan's market can't change.");
+      if (p.market === "local") {
+        if (!p.key.startsWith("local_")) throw new HttpError(400, "invalid", "Local package keys must start with local_.");
+        for (const k of ["call_minutes", "wa_contacts"]) if (!(k in p.limits)) throw new HttpError(400, "invalid", `Local packages need ${k}.`);
+        p.monthly_credits = 0; // local packages never grant credits; no Stripe price is created for them
+      } else if (p.key.startsWith("local_")) throw new HttpError(400, "invalid", "local_ keys are reserved for local packages.");
       if (before && (before as any).key !== p.key) throw new HttpError(400, "key_locked", "A plan's key can't change.");
       if (before && (before as any).price_minor !== p.price_minor && (before as any).stripe_price_id) {
         // Price change: the Stripe price is immutable; Phase 8 billing sync creates a new price and archives the old one.
@@ -141,6 +181,151 @@ serveHandler("admin-api", async (req) => {
       await audit("agent.status", "agent", body.agent_id, before, { status: body.status, note: body.note });
       return json(req, { ok: true });
     }
+    case "create_local_account": {
+      if (!(await flag("local_market"))) throw new HttpError(403, "feature_off", "Local accounts are switched off (feature_flags.local_market).");
+      const pkg = await localPackage(body.package_id);
+      const withLandline = Number((pkg.limits as Record<string, number>)?.landline ?? 0) === 1;
+      if (withLandline && (!body.landline || !body.landline.password)) throw new HttpError(400, "landline_required", "This package includes landline: enter the extension, SIP password, caller ID and max calls.");
+      const email = body.email.toLowerCase();
+      // No verification email, no forced password change (D10). app_metadata can only be set server-side.
+      const { data: created, error: authErr } = await db.auth.admin.createUser({
+        email, password: body.password, email_confirm: true,
+        app_metadata: { market: "local", created_by_admin: user.id },
+        user_metadata: { full_name: body.full_name, business_name: body.business_name },
+      });
+      if (authErr || !created?.user) throw new HttpError(409, "create_failed", /already|exists|registered/i.test(authErr?.message ?? "") ? "That email already has an account." : `Couldn't create the account: ${authErr?.message ?? "unknown error"}`);
+      const uid = created.user.id;
+      try {
+        const ws = must(await db.from("workspaces").select("id,market").eq("owner_id", uid).single()) as { id: string; market: string };
+        // The sign-up trigger may not have seen app_metadata yet; convert the brand-new workspace to local.
+        if (ws.market !== "local") must(await db.rpc("local_convert_new_workspace", { ws: ws.id, p_business_name: body.business_name }));
+        must(await db.rpc("local_start_cycle", { ws: ws.id, p_plan: pkg.id, p_payment: body.payment ?? null, p_admin: user.id }));
+        if (withLandline && body.landline) {
+          const l = body.landline;
+          must(await db.from("landline_lines").insert({ workspace_id: ws.id, extension: l.extension, password_enc: await encryptSecret(l.password!),
+            caller_id: l.caller_id, max_calls: l.max_calls, enabled: l.enabled }));
+          await engineReloadLandline();
+        }
+        await audit("local.account_create", "workspace", ws.id, null, { email, package: pkg.key, landline: withLandline, payment: body.payment ?? null });
+        return json(req, { workspace_id: ws.id, user_id: uid, state: await localState(db, ws.id) });
+      } catch (e) {
+        // Never leave a half-created account behind: deleting the auth user cascades to the workspace.
+        await db.auth.admin.deleteUser(uid).catch(() => null);
+        throw e;
+      }
+    }
+    case "renew_cycle": {
+      const ws = await localWorkspace(body.workspace_id);
+      const pkg = await localPackage(body.package_id ?? ws.plan_id);
+      const before = await localState(db, ws.id);
+      must(await db.rpc("local_start_cycle", { ws: ws.id, p_plan: pkg.id, p_payment: body.payment ?? null, p_admin: user.id }));
+      await resumeLocal(db, ws.id);
+      const after = await localState(db, ws.id);
+      await audit("local.renew", "workspace", ws.id, before, { ...after, package: pkg.key, payment: body.payment ?? null });
+      return json(req, { state: after });
+    }
+    case "add_allowance": {
+      const ws = await localWorkspace(body.workspace_id);
+      const before = await localState(db, ws.id);
+      must(await db.rpc("local_add_allowance", { ws: ws.id, p_kind: body.kind, p_amount: body.amount, p_note: body.note, p_payment: body.payment ?? null, p_admin: user.id }));
+      await resumeLocal(db, ws.id);
+      const after = await localState(db, ws.id);
+      await audit("local.add_allowance", "workspace", ws.id, before, { kind: body.kind, amount: body.amount, note: body.note, payment: body.payment ?? null, state: after });
+      return json(req, { state: after });
+    }
+    case "edit_cycle_limits": {
+      const ws = await localWorkspace(body.workspace_id);
+      const cyc = must(await db.from("local_cycles").select("id,limits").eq("workspace_id", ws.id).eq("status", "active").maybeSingle()) as { id: string; limits: Record<string, number> } | null;
+      if (!cyc) throw new HttpError(409, "no_active_cycle", "Renew the package first.");
+      const limits = { ...cyc.limits, ...(body.call_minutes !== undefined ? { call_minutes: body.call_minutes } : {}), ...(body.wa_contacts !== undefined ? { wa_contacts: body.wa_contacts } : {}) };
+      must(await db.from("local_cycles").update({ limits }).eq("id", cyc.id));
+      await resumeLocal(db, ws.id);
+      await audit("local.cycle_limits", "local_cycle", cyc.id, cyc.limits, { limits, note: body.note });
+      return json(req, { state: await localState(db, ws.id) });
+    }
+    case "set_market": {
+      const ws = must(await db.from("workspaces").select("*").eq("id", body.workspace_id).single()) as Record<string, any>;
+      if (body.confirm_name.trim() !== ws.name) throw new HttpError(400, "confirm_mismatch", "Type the workspace name exactly to confirm.");
+      if (ws.market === body.market) return json(req, { ok: true, unchanged: true });
+      if (body.market === "local") {
+        if (!(await flag("local_market"))) throw new HttpError(403, "feature_off", "Local accounts are switched off (feature_flags.local_market).");
+        const { data: subs } = await db.from("subscriptions").select("id").eq("workspace_id", ws.id).in("status", ["active", "trialing", "past_due"]).limit(1);
+        if (subs?.length) throw new HttpError(409, "has_subscription", "Cancel this account's Stripe subscription before moving it to local.");
+        const pkg = await localPackage(body.package_id ?? "");
+        must(await db.from("workspaces").update({ market: "local" }).eq("id", ws.id));
+        // Credits end here (history kept in the ledger).
+        const { data: lots } = await db.from("credit_lots").select("id,remaining").eq("workspace_id", ws.id).gt("remaining", 0);
+        for (const l of lots ?? []) {
+          must(await db.from("credit_lots").update({ remaining: 0, expires_at: new Date().toISOString() }).eq("id", l.id));
+          must(await db.from("credit_ledger").insert({ workspace_id: ws.id, lot_id: l.id, delta: -l.remaining, reason: "admin_adjust", balance_after: 0, note: "moved to local market" }));
+        }
+        must(await db.rpc("local_start_cycle", { ws: ws.id, p_plan: pkg.id, p_payment: null, p_admin: user.id }));
+        await db.from("agents").update({ status: "live", pause_reason: null }).eq("workspace_id", ws.id).eq("status", "paused").eq("pause_reason", "no_credits").eq("wa_status", "connected");
+        await resumeLocal(db, ws.id);
+      } else {
+        must(await db.from("local_cycles").update({ status: "ended" }).eq("workspace_id", ws.id).in("status", ["active", "scheduled"]));
+        must(await db.from("workspaces").update({ market: "global" }).eq("id", ws.id));
+        await db.from("landline_lines").update({ enabled: false }).eq("workspace_id", ws.id);
+        const { data: free } = await db.from("plans").select("id").eq("key", "free").single();
+        const start = new Date(); const end = new Date(start); end.setUTCMonth(end.getUTCMonth() + 1);
+        must(await db.rpc("start_plan_period", { ws: ws.id, p_plan: free!.id, p_start: start.toISOString(), p_end: end.toISOString(), p_source_ref: `admin:${user.id}` }));
+        await db.from("agents").update({ status: "live", pause_reason: null }).eq("workspace_id", ws.id).eq("status", "paused").eq("pause_reason", "cycle_ended").eq("wa_status", "connected");
+        const { data: agents } = await db.from("agents").select("id").eq("workspace_id", ws.id).not("engine_session_id", "is", null);
+        for (const a of agents ?? []) await compileAgent(db, a.id, { pushEngine: true }).catch(() => null);
+        await engineReloadLandline();
+      }
+      await audit("workspace.market", "workspace", ws.id, { market: ws.market }, { market: body.market, reason: body.reason, package_id: body.package_id ?? null });
+      await db.from("notifications").insert({ workspace_id: ws.id, type: "billing", title: "Your account type changed",
+        body: body.market === "local" ? "Your account is now on a BuildStart package. Usage is shown as minutes and contacts." : "Your account now uses credits. See Billing for plans.", link: "/app/billing" });
+      return json(req, { ok: true });
+    }
+    case "reset_password": {
+      const ws = await localWorkspace(body.workspace_id);
+      const { error } = await db.auth.admin.updateUserById(ws.owner_id, { password: body.password });
+      if (error) throw new HttpError(400, "reset_failed", error.message);
+      await audit("local.reset_password", "workspace", ws.id, null, { owner_id: ws.owner_id }); // never the password
+      return json(req, { ok: true });
+    }
+    case "set_landline": {
+      const ws = await localWorkspace(body.workspace_id);
+      const cyc = await localState(db, ws.id);
+      const pkgLimits = (must(await db.from("plans").select("limits").eq("id", ws.plan_id).single()) as { limits: Record<string, number> }).limits;
+      if (Number(pkgLimits?.landline ?? 0) !== 1) throw new HttpError(409, "no_landline_in_package", "This account's package doesn't include landline.");
+      const { data: existing } = await db.from("landline_lines").select("id,extension,caller_id,max_calls,enabled").eq("workspace_id", ws.id).maybeSingle();
+      const l = body.landline;
+      if (!existing && !l.password) throw new HttpError(400, "password_required", "Enter the SIP password.");
+      const row: Record<string, unknown> = { extension: l.extension, caller_id: l.caller_id, max_calls: l.max_calls, enabled: l.enabled, updated_at: new Date().toISOString() };
+      if (l.password) row.password_enc = await encryptSecret(l.password);
+      if (existing) must(await db.from("landline_lines").update(row).eq("id", existing.id));
+      else {
+        const { data: first } = await db.from("agents").select("id").eq("workspace_id", ws.id).order("created_at").limit(1).maybeSingle();
+        must(await db.from("landline_lines").insert({ ...row, workspace_id: ws.id, agent_id: first?.id ?? null }));
+      }
+      await engineReloadLandline();
+      await audit("landline.set", "workspace", ws.id, existing ?? null, { extension: l.extension, caller_id: l.caller_id, max_calls: l.max_calls, enabled: l.enabled, password_changed: Boolean(l.password), cycle_active: cyc.active });
+      return json(req, { ok: true });
+    }
+    case "set_landline_agent": {
+      const ws = await localWorkspace(body.workspace_id);
+      const ag = must(await db.from("agents").select("id,workspace_id").eq("id", body.agent_id).single()) as { workspace_id: string };
+      if (ag.workspace_id !== ws.id) throw new HttpError(400, "invalid", "That agent belongs to another account.");
+      must(await db.from("landline_lines").update({ agent_id: body.agent_id, updated_at: new Date().toISOString() }).eq("workspace_id", ws.id));
+      await engineReloadLandline();
+      await audit("landline.agent", "workspace", ws.id, null, { agent_id: body.agent_id });
+      return json(req, { ok: true });
+    }
+    case "local_account": {
+      const ws = await localWorkspace(body.workspace_id);
+      const [cycles, adjustments, line, owner] = await Promise.all([
+        db.from("local_cycles").select("*, plan:plans(name,key)").eq("workspace_id", ws.id).order("starts_at", { ascending: false }).limit(24),
+        db.from("local_cycle_adjustments").select("*").eq("workspace_id", ws.id).order("created_at", { ascending: false }).limit(100),
+        db.from("landline_lines").select("id,agent_id,extension,caller_id,max_calls,enabled,status,last_error,last_registered_at,last_tested_at,password_enc").eq("workspace_id", ws.id).maybeSingle(),
+        db.auth.admin.getUserById(ws.owner_id),
+      ]);
+      const l = line.data ? { ...line.data, has_password: Boolean(line.data.password_enc), password_enc: undefined } : null;
+      return json(req, { state: await localState(db, ws.id), cycles: cycles.data ?? [], adjustments: adjustments.data ?? [], landline: l,
+        owner_email: owner.data?.user?.email ?? null }, 200, { "Cache-Control": "no-store" });
+    }
     case "set_campaign_status": {
       const before = must(await db.from("campaigns").select("status,pause_reason").eq("id", body.campaign_id).single());
       if (body.status === "cancelled") await db.from("campaign_targets").update({ status: "cancelled" }).eq("campaign_id", body.campaign_id).in("status", ["queued", "notified"]);
@@ -148,6 +333,27 @@ serveHandler("admin-api", async (req) => {
       await audit("campaign.status", "campaign", body.campaign_id, before, { status: body.status });
       return json(req, { ok: true });
     }
+  }
+
+  // ── Local market helpers ──
+  async function flag(name: "local_market" | "landline"): Promise<boolean> {
+    const { data } = await db.from("platform_settings").select("value").eq("key", "feature_flags").maybeSingle();
+    return Boolean((data?.value as Record<string, unknown> | null)?.[name]);
+  }
+  async function localWorkspace(id: string) {
+    const ws = must(await db.from("workspaces").select("*").eq("id", id).single()) as Record<string, any>;
+    if (ws.market !== "local") throw new HttpError(409, "not_local", "This is not a local account.");
+    return ws;
+  }
+  async function localPackage(id: string) {
+    const pl = must(await db.from("plans").select("*").eq("id", id).single()) as Record<string, any>;
+    if (pl.market !== "local") throw new HttpError(400, "not_a_local_package", "Choose a local package.");
+    if (!pl.active) throw new HttpError(400, "inactive_package", "That package is not active.");
+    return pl;
+  }
+  async function engineReloadLandline() {
+    // Phase 5: tells the engine to refetch landline configs (no secrets in the call). Best effort until the engine supports it.
+    try { const { engine } = await import("../_shared/engine.ts"); await (engine as any).landlineReload?.(); } catch { /* engine not ready yet */ }
   }
 
   async function activate(key: string, version: number) {
@@ -168,5 +374,11 @@ function validateSetting(key: string, v: Record<string, unknown>) {
     if (!(Number(v.failure_pause_ratio) > 0 && Number(v.failure_pause_ratio) <= 1)) throw new HttpError(400, "invalid", "failure_pause_ratio must be between 0 and 1.");
   }
   if (key === "feature_flags") for (const [k, x] of Object.entries(v)) if (typeof x !== "boolean") throw new HttpError(400, "invalid", `${k} must be true or false.`);
+  if (key === "landline") {
+    if (typeof v.wss_url !== "string" || !/^wss:\/\/[a-z0-9.-]+(:\d+)?\/[\w/-]*$/i.test(v.wss_url)) throw new HttpError(400, "invalid", "WSS URL looks wrong.");
+    if (typeof v.sip_domain !== "string" || !/^[a-z0-9.-]+$/i.test(v.sip_domain)) throw new HttpError(400, "invalid", "SIP domain looks wrong.");
+    if (!["plus", "plain"].includes(String(v.dial_format))) throw new HttpError(400, "invalid", "dial_format must be plus or plain.");
+    if (!Array.isArray(v.ice_servers)) throw new HttpError(400, "invalid", "ice_servers must be a list.");
+  }
   if (key === "models") for (const [k, x] of Object.entries(v)) if (typeof x !== "string" || !/^[a-z0-9./:-]{3,80}$/i.test(x)) throw new HttpError(400, "invalid", `Model id for ${k} looks wrong.`);
 }

@@ -3,7 +3,8 @@ import { z } from "npm:zod@3.25.76";
 import { serveHandler, HttpError, json, readJson } from "../_shared/http.ts";
 import { requireAgentAccess, serviceClient } from "../_shared/supabase.ts";
 import { aiGenerate, MODELS, parseJsonObject } from "../_shared/llm.ts";
-import { chargeUsage, hasCredits } from "../_shared/credits.ts";
+import { chargeUsage } from "../_shared/credits.ts";
+import { requireGate } from "../_shared/entitlements.ts";
 import { render, template } from "../_shared/templating.ts";
 import { agentProfile, fillVars, firstName, normalizePhone, platformSetting, quickAudience, renderCampaignContext, type AudienceRow, type QuickType, type Schedule } from "../_shared/campaigns.ts";
 
@@ -121,7 +122,7 @@ serveHandler("campaign-manage", async (req) => {
       if (!campaign!.opening_line?.trim() || !campaign!.script?.purpose) throw new HttpError(400, "no_script", "Add a purpose and opening line first.");
       const est = await estimate(campaign!);
       if (!est.targets) throw new HttpError(400, "no_targets", "Add at least one number to call.");
-      if (!(await hasCredits(db, workspace.id, Math.min(est.credits, 2)))) throw new HttpError(402, "out_of_credits", "You need credits to launch. Top up or upgrade.");
+      await requireGate(db, workspace.id, "dial", Math.min(est.credits, 2), "You need credits to launch. Top up or upgrade.");
       const { count: active } = await db.from("campaigns").select("id", { count: "exact", head: true }).eq("workspace_id", workspace.id).in("status", ["running", "scheduled"]);
       if ((active ?? 0) >= (profile.limits.max_active_campaigns ?? 1)) throw new HttpError(402, "plan_limit", "Your plan's active campaign limit is reached. Upgrade or finish another campaign.");
       const monthStart = new Date(); monthStart.setUTCDate(1); monthStart.setUTCHours(0, 0, 0, 0);
@@ -141,7 +142,7 @@ serveHandler("campaign-manage", async (req) => {
     case "resume": {
       if (campaign!.status !== "paused") throw new HttpError(409, "not_paused", "Campaign isn't paused.");
       if (agent.wa_status !== "connected") throw new HttpError(409, "not_connected", "Reconnect WhatsApp first.");
-      if (!(await hasCredits(db, workspace.id, 1))) throw new HttpError(402, "out_of_credits", "Top up to resume.");
+      await requireGate(db, workspace.id, "dial", 1, "Top up to resume.");
       const { data } = await db.from("campaigns").update({ status: "running", pause_reason: null }).eq("id", campaign!.id).select("*").single();
       return json(req, { campaign: data });
     }
@@ -242,7 +243,9 @@ serveHandler("campaign-manage", async (req) => {
     const perMin = Number(rule?.credits ?? 1);
     const targets = count ?? 0;
     // Typical: ~60% answer, ~1.5 min average answered call; unanswered attempts cost nothing.
-    return { targets, credits: Math.ceil(targets * 0.6 * 1.5 * perMin), max_credits: Math.ceil(targets * ((c.schedule?.max_call_seconds ?? 300) / 60) * perMin) };
+    // minutes / max_minutes are for local packages (shown instead of credits); credit fields unchanged.
+    return { targets, credits: Math.ceil(targets * 0.6 * 1.5 * perMin), max_credits: Math.ceil(targets * ((c.schedule?.max_call_seconds ?? 300) / 60) * perMin),
+      minutes: Math.ceil(targets * 0.6 * 1.5), max_minutes: Math.ceil(targets * ((c.schedule?.max_call_seconds ?? 300) / 60)) };
   }
 });
 

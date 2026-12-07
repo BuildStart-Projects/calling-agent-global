@@ -51,7 +51,7 @@ export default function AgentsPage() {
                     <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-accent text-accent-foreground"><Bot className="h-5 w-5" /></span>
                     <div><p className="font-semibold">{a.name}</p><p className="text-sm capitalize text-muted-foreground">{a.type} agent</p></div>
                   </div>
-                  <div className="flex items-center gap-1"><span className={cn("rounded-full px-2.5 py-0.5 text-xs font-medium", a.status === "live" ? "bg-success/10 text-success" : a.status === "paused" ? "bg-warning/10 text-warning" : "bg-muted text-muted-foreground")}>{a.status === "live" ? "● Live" : a.status === "paused" && a.pause_reason === "no_credits" ? "Paused · out of credits" : a.status === "paused" && a.pause_reason === "admin" ? "Paused by BuildStart" : a.status}</span>
+                  <div className="flex items-center gap-1"><span className={cn("rounded-full px-2.5 py-0.5 text-xs font-medium", a.status === "live" ? "bg-success/10 text-success" : a.status === "paused" ? "bg-warning/10 text-warning" : "bg-muted text-muted-foreground")}>{a.status === "live" ? "● Live" : a.status === "paused" && a.pause_reason === "no_credits" ? "Paused · out of credits" : a.status === "paused" && a.pause_reason === "admin" ? "Paused by BuildStart" : a.status === "paused" && a.pause_reason === "cycle_ended" ? "Paused · package ended" : a.status}</span>
                     {canDelete && (
                       <DropdownMenu>
                         <DropdownMenuTrigger asChild><Button size="icon" variant="ghost" className="h-7 w-7" aria-label={`More actions for ${a.name}`}><MoreHorizontal className="h-4 w-4" /></Button></DropdownMenuTrigger>

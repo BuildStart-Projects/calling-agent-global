@@ -12,7 +12,7 @@ import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "
 import { adminApi, adminRpc, Card, num, usd } from "./shared";
 
 type Feature = { label: string; included: boolean; highlight?: boolean };
-export type Plan = { id?: string; key: string; name: string; tagline: string | null; price_minor: number; currency: string; monthly_credits: number; limits: Record<string, number>; features: Feature[]; badge: string | null; cta_label: string | null; active: boolean; sort: number; stripe_price_id?: string | null };
+export type Plan = { id?: string; key: string; name: string; tagline: string | null; price_minor: number; currency: string; monthly_credits: number; limits: Record<string, number>; features: Feature[]; badge: string | null; cta_label: string | null; active: boolean; sort: number; stripe_price_id?: string | null; market?: "global" | "local" };
 type Pack = { id?: string; name: string; credits: number; price_minor: number; currency: string; validity_days: number; badge: string | null; active: boolean; sort: number; stripe_price_id?: string | null };
 type Rule = { id: string; meter: string; unit: string; credits: number; rounding: string; effective_from: string };
 type Cost = { meter: string; unit: string; cost_per_unit_usd: number };
@@ -31,7 +31,7 @@ export function PlansPage() {
     <div className="space-y-6">
       <p className="text-sm text-muted-foreground">Changes show on the pricing page immediately. Monthly credits don't roll over; top-ups last for their validity period. Price changes create a new Stripe price at the next checkout.</p>
       <div className="grid gap-4 lg:grid-cols-3">
-        {cfg.plans.map((p) => (
+        {cfg.plans.filter((p) => (p.market ?? "global") === "global").map((p) => (
           <button key={p.id} onClick={() => setPlan(p)} className="rounded-xl border bg-card p-5 text-left hover:border-brand-500/60">
             <div className="flex items-center gap-2"><p className="text-lg font-semibold">{p.name}</p>{p.badge && <span className="rounded-full bg-brand-500/15 px-2 py-0.5 text-xs text-brand-300">{p.badge}</span>}{!p.active && <span className="rounded bg-muted px-1.5 text-xs">hidden</span>}</div>
             <p className="mt-1 font-display text-3xl font-semibold tabular">{usd(p.price_minor, p.currency)}<span className="text-sm font-normal text-muted-foreground">/mo</span></p>

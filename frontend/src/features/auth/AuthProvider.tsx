@@ -17,6 +17,33 @@ export type Workspace = {
   plan_id: string | null;
   plan_period_end?: string | null;
   stripe_customer_id?: string | null;
+  market?: "global" | "local";
+};
+
+/** Local package usage (reports/LOCAL_INTEGRATION.md §8). Only for market = 'local'. */
+export type LocalUsage = {
+  market: "local";
+  active: boolean;
+  cycle_id?: string;
+  plan_id?: string;
+  plan_name?: string;
+  starts_at?: string;
+  ends_at?: string;
+  last_ends_at?: string | null;
+  days_left?: number;
+  landline?: boolean;
+  call_seconds_limit?: number;
+  call_seconds_used?: number;
+  call_seconds_remaining?: number;
+  wa_call_seconds?: number;
+  landline_call_seconds?: number;
+  extra_call_seconds?: number;
+  extra_contacts?: number;
+  contacts_limit?: number;
+  contacts_used?: number;
+  contacts_remaining?: number;
+  calling_blocked?: boolean;
+  contacts_exhausted?: boolean;
 };
 
 export type Wallet = {
@@ -35,6 +62,9 @@ type AuthState = {
   user: User | null;
   workspace: Workspace | null;
   wallet: Wallet | null;
+  /** True for accounts created by BuildStart on a local package (minutes + contacts, no credits). */
+  isLocal: boolean;
+  local: LocalUsage | null;
   isPlatformAdmin: boolean;
   role: "owner" | "admin" | "member" | null;
   emailVerified: boolean;
@@ -77,12 +107,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         .maybeSingle();
       const workspace = (membership?.workspace ?? null) as unknown as Workspace | null;
       let wallet: Wallet | null = null;
-      if (workspace) {
+      let local: LocalUsage | null = null;
+      if (workspace?.market === "local") {
+        const { data } = await supabase.rpc("local_state", { ws: workspace.id });
+        local = (data as LocalUsage) ?? null;
+      } else if (workspace) {
         const { data } = await supabase.from("wallet_balance").select("*").eq("workspace_id", workspace.id).maybeSingle();
         wallet = (data as Wallet) ?? null;
       }
       const { data: isAdmin } = await supabase.rpc("is_platform_admin");
-      return { workspace, wallet, isPlatformAdmin: Boolean(isAdmin), role: (membership?.role ?? null) as AuthState["role"] };
+      return { workspace, wallet, local, isPlatformAdmin: Boolean(isAdmin), role: (membership?.role ?? null) as AuthState["role"] };
     },
   });
 
@@ -93,6 +127,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       user: session?.user ?? null,
       workspace: meQuery.data?.workspace ?? null,
       wallet: meQuery.data?.wallet ?? null,
+      isLocal: meQuery.data?.workspace?.market === "local",
+      local: meQuery.data?.local ?? null,
       isPlatformAdmin: meQuery.data?.isPlatformAdmin ?? false,
       role: meQuery.data?.role ?? null,
       emailVerified: Boolean(session?.user?.email_confirmed_at),

@@ -250,7 +250,7 @@ async function fetchPricing(root: string, mode: string, warn: (m: string) => voi
   };
   try {
     const [plans, packs] = await Promise.all([
-      get("plans?select=id,key,name,tagline,price_minor,currency,interval,monthly_credits,features,badge,cta_label,sort&active=eq.true&order=sort"),
+      get("plans?select=id,key,name,tagline,price_minor,currency,interval,monthly_credits,features,badge,cta_label,sort&active=eq.true&market=eq.global&order=sort"),
       get("topup_packs?select=id,name,credits,price_minor,currency,validity_days,badge,sort&active=eq.true&order=sort"),
     ]);
     return { plans, packs };

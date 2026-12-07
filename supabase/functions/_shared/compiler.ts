@@ -38,7 +38,10 @@ export async function loadCompileContext(db: SupabaseClient, agentId: string) {
   const { data: ws } = await db.from("workspaces").select("*").eq("id", agent.data.workspace_id).single();
   const { data: plan } = await db.from("plans").select("limits").eq("id", ws.plan_id).maybeSingle();
   const { data: langs } = await db.from("languages").select("code,label");
+  // Local packages only: remaining minutes / active cycle shape the engine config (global: null, unchanged).
+  const local = ws.market === "local" ? ((await db.rpc("local_state", { ws: ws.id })).data as Record<string, any> | null) : null;
   return {
+    local,
     agent: agent.data, blueprint: (bp.data?.data ?? {}) as Record<string, any>, catalog: catalog.data ?? [], faqs: faqs.data ?? [],
     rules: rules.data ?? [], bookingSettings: settings.data, workspace: ws, planLimits: (plan?.limits ?? {}) as Record<string, any>,
     calling: (channels.data ?? []).find((c) => c.channel === "calling"), messaging: (channels.data ?? []).find((c) => c.channel === "messaging"),
@@ -210,17 +213,21 @@ export async function sha256(s: string) {
 export function engineConfig(c: CompileContext, callingPrompt: string): AgentConfigPayload {
   const paused = c.agent.status === "paused";
   const live = c.agent.status === "live" || c.agent.status === "ready";
+  const planMax = Number(c.planLimits.max_call_seconds ?? 900);
+  // Local packages: no answering once minutes are used up or the cycle has lapsed (D18); calls capped at the minutes left.
+  const localBlocked = Boolean(c.local) && (!c.local!.active || Boolean(c.local!.calling_blocked));
+  const localCap = c.local?.active ? Math.max(1, Math.min(planMax, Number(c.local.call_seconds_remaining ?? 0))) : planMax;
   return {
     business_prompt: callingPrompt,
     greeting_message: c.calling?.greeting ?? "",
     callback_greeting: c.calling?.callback_greeting ?? "",
     fallback_message: c.calling?.missed_call_message ?? "",
     voice_model: c.calling?.voice_name ?? "Aoede",
-    voice_enabled: live && !paused && c.agent.calling_enabled,
+    voice_enabled: live && !paused && c.agent.calling_enabled && !localBlocked,
     auto_answer: true,
-    auto_callback: live && !paused && c.agent.calling_enabled,
+    auto_callback: live && !paused && c.agent.calling_enabled && !localBlocked,
     callback_keywords: ["call me", "callback", "call back"],
-    max_call_seconds: Number(c.planLimits.max_call_seconds ?? 900),
+    max_call_seconds: c.local ? localCap : planMax,
     timezone: c.bookingSettings?.timezone ?? c.blueprint.business?.timezone ?? c.workspace.timezone ?? "UTC",
     tools: CALLING_TOOL_DECLARATIONS(c.agent.type),
   };

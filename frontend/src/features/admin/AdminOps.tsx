@@ -12,6 +12,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { cn } from "@/lib/utils";
 import { adminApi, adminRpc, Card, DailyBars, num, Tile, usd } from "./shared";
+import { CreateLocalAccountDialog, LocalAccountPanel, SwitchMarketCard } from "./AdminLocal";
 
 type Overview = Record<string, number> & { plans: Array<{ key: string; name: string; workspaces: number }> };
 type Daily = { day: string; signups: number; credits_used: number; cost_usd: number; revenue_minor: number; calls: number; ai_messages: number };
@@ -53,25 +54,33 @@ export function OverviewPage() {
   );
 }
 
-type WsRow = { id: string; name: string; owner_email: string; plan_key: string; status: string; country: string | null; balance: number; agents: number; credits_30d: number; paid_total_minor: number; created_at: string; last_active: string | null; total_count: number };
+type WsRow = { id: string; name: string; owner_email: string; plan_key: string; status: string; country: string | null; balance: number; agents: number; credits_30d: number; paid_total_minor: number; created_at: string; last_active: string | null; total_count: number; market?: "global" | "local" };
 
 export function WorkspacesPage() {
   const [q, setQ] = useState("");
   const [term, setTerm] = useState("");
   const [page, setPage] = useState(0);
   const [open, setOpen] = useState<string | null>(null);
-  const { data, isLoading } = useQuery({ queryKey: ["admin", "workspaces", term, page], queryFn: () => adminRpc<WsRow[]>("admin_workspaces", { p_q: term || null, p_limit: 50, p_offset: page * 50 }) });
+  const [market, setMarket] = useState<"all" | "global" | "local">("all");
+  const [creating, setCreating] = useState(false);
+  const { data, isLoading } = useQuery({ queryKey: ["admin", "workspaces", term, page, market], queryFn: () => adminRpc<WsRow[]>("admin_workspaces", { p_q: term || null, p_limit: 50, p_offset: page * 50, p_market: market === "all" ? null : market }) });
   const total = data?.[0]?.total_count ?? 0;
   return (
     <div className="space-y-4">
-      <form className="flex max-w-md gap-2" onSubmit={(e) => { e.preventDefault(); setPage(0); setTerm(q.trim()); }}><Input placeholder="Search name, email or id" value={q} onChange={(e) => setQ(e.target.value)} /><Button variant="outline"><Search className="h-4 w-4" /></Button></form>
+      <div className="flex flex-wrap items-center gap-2">
+        <form className="flex max-w-md flex-1 gap-2" onSubmit={(e) => { e.preventDefault(); setPage(0); setTerm(q.trim()); }}><Input placeholder="Search name, email or id" value={q} onChange={(e) => setQ(e.target.value)} /><Button variant="outline"><Search className="h-4 w-4" /></Button></form>
+        <Select value={market} onValueChange={(v) => { setPage(0); setMarket(v as typeof market); }}><SelectTrigger className="w-36"><SelectValue /></SelectTrigger>
+          <SelectContent><SelectItem value="all">All markets</SelectItem><SelectItem value="global">Global</SelectItem><SelectItem value="local">Local</SelectItem></SelectContent></Select>
+        <Button onClick={() => setCreating(true)}>Create local account</Button>
+      </div>
+      <CreateLocalAccountDialog open={creating} onClose={() => setCreating(false)} onCreated={(id) => { setCreating(false); setOpen(id); }} />
       <div className="overflow-x-auto rounded-xl border bg-card">
         <table className="w-full text-sm">
           <thead className="text-left text-xs text-muted-foreground"><tr className="border-b"><th className="px-4 py-2">Workspace</th><th>Plan</th><th className="text-right">Balance</th><th className="text-right">Used 30d</th><th className="text-right">Paid</th><th className="text-right">Agents</th><th className="px-4 text-right">Last active</th></tr></thead>
           <tbody>
             {isLoading ? <tr><td colSpan={7} className="p-4"><Skeleton className="h-24" /></td></tr> : (data ?? []).map((w) => (
               <tr key={w.id} onClick={() => setOpen(w.id)} className="cursor-pointer border-b last:border-0 hover:bg-muted/40">
-                <td className="px-4 py-2.5"><p className="font-medium">{w.name} {w.status !== "active" && <span className="ml-1 rounded bg-destructive/15 px-1.5 text-[10px] text-destructive">{w.status === "pending_deletion" ? "deleting" : w.status}</span>}</p><p className="text-xs text-muted-foreground">{w.owner_email}{w.country ? ` · ${w.country}` : ""}</p></td>
+                <td className="px-4 py-2.5"><p className="font-medium">{w.name} {w.market === "local" && <span className="ml-1 rounded bg-brand-500/15 px-1.5 text-[10px] text-brand-300">local</span>} {w.status !== "active" && <span className="ml-1 rounded bg-destructive/15 px-1.5 text-[10px] text-destructive">{w.status === "pending_deletion" ? "deleting" : w.status}</span>}</p><p className="text-xs text-muted-foreground">{w.owner_email}{w.country ? ` · ${w.country}` : ""}</p></td>
                 <td className="capitalize">{w.plan_key}</td>
                 <td className={cn("text-right tabular", w.balance < 0 && "text-destructive")}>{num(w.balance, 1)}</td>
                 <td className="text-right tabular">{num(w.credits_30d, 1)}</td>
@@ -91,7 +100,7 @@ export function WorkspacesPage() {
 }
 
 type Detail = {
-  workspace: { id: string; name: string; status: string; country: string | null; timezone: string; currency: string; plan_period_end: string | null; created_at: string; has_stripe: boolean; deletion_scheduled_for?: string | null; deletion_reason?: string | null };
+  workspace: { id: string; name: string; status: string; country: string | null; timezone: string; currency: string; plan_period_end: string | null; created_at: string; has_stripe: boolean; market?: "global" | "local"; plan_id?: string | null; deletion_scheduled_for?: string | null; deletion_reason?: string | null };
   plan: { id: string; name: string; key: string } | null;
   members: Array<{ user_id: string; role: string; email: string; name: string | null; last_sign_in_at: string | null }>;
   agents: Array<{ id: string; name: string; type: string; status: string; wa_status: string; wa_phone: string | null }>;
@@ -120,6 +129,17 @@ function WorkspaceDetail({ id }: { id: string }) {
     <>
       <SheetHeader><SheetTitle>{d.workspace.name}</SheetTitle><p className="text-xs text-muted-foreground">{d.workspace.id} · {d.workspace.country ?? "—"} · {d.workspace.timezone} · {d.workspace.currency}</p></SheetHeader>
       <div className="mt-5 space-y-5 text-sm">
+        {d.workspace.market === "local" ? (
+          <>
+            <LocalAccountPanel workspaceId={d.workspace.id} agents={d.agents} planId={d.workspace.plan_id ?? d.plan?.id ?? null} />
+            <Card title="Status">
+              {d.workspace.status === "active"
+                ? <Button variant="outline" className="text-destructive" disabled={Boolean(busy)} onClick={() => confirm("Suspend this workspace? Its agents and campaigns pause immediately.") && run("status", { action: "set_workspace_status", workspace_id: id, status: "suspended" }, "Suspended")}>Suspend</Button>
+                : <Button variant="outline" disabled={Boolean(busy)} onClick={() => run("status", { action: "set_workspace_status", workspace_id: id, status: "active" }, d.workspace.status === "pending_deletion" ? "Restored" : "Reactivated")}>{d.workspace.status === "pending_deletion" ? "Restore (cancel deletion)" : "Reactivate"}</Button>}
+            </Card>
+          </>
+        ) : (
+          <>
         <div className="grid grid-cols-3 gap-2">
           <Tile label="Balance" value={num(balance, 1)} />
           <Tile label="Plan" value={<span className="text-lg">{d.plan?.name ?? "—"}</span>} hint={d.workspace.plan_period_end ? `renews ${new Date(d.workspace.plan_period_end).toLocaleDateString()}` : undefined} />
@@ -145,6 +165,10 @@ function WorkspaceDetail({ id }: { id: string }) {
             {d.workspace.status === "pending_deletion" && <p className="w-full text-xs text-destructive">Owner requested deletion. Data is erased on {d.workspace.deletion_scheduled_for ? new Date(d.workspace.deletion_scheduled_for).toLocaleDateString() : "—"}{d.workspace.deletion_reason ? ` · “${d.workspace.deletion_reason}”` : ""}. Restoring keeps the data; the owner must re-link WhatsApp.</p>}
           </div>
         </Card>
+
+          </>
+        )}
+        <SwitchMarketCard workspace={d.workspace} />
 
         <Card title="Members">{d.members.map((m) => <div key={m.user_id} className="flex justify-between border-b py-1.5 last:border-0"><span>{m.name ?? m.email} <span className="text-muted-foreground">· {m.email}</span></span><span className="text-xs capitalize text-muted-foreground">{m.role}</span></div>)}</Card>
         <Card title="Agents">{d.agents.length ? d.agents.map((a) => <div key={a.id} className="flex items-center justify-between border-b py-1.5 last:border-0"><span>{a.name} <span className="text-xs capitalize text-muted-foreground">· {a.type}</span></span><span className="text-xs text-muted-foreground">{a.status} · WA {a.wa_status}{a.wa_phone ? ` ${a.wa_phone}` : ""}</span></div>) : <p className="text-muted-foreground">None</p>}</Card>

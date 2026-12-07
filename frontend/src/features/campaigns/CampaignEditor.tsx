@@ -291,11 +291,12 @@ function MsgToggle({ title, hint, on, text, onToggle, onText }: { title: string;
 // ───────── Step 4: review ─────────
 function ReviewStep({ c, total }: { c: Campaign; total: number }) {
   const nav = useNavigate();
+  const { isLocal, local } = useAuth();
   const [consent, setConsent] = useState(false);
   const [busy, setBusy] = useState(false);
   const { data: preview, isLoading } = useQuery({
     queryKey: ["campaign-preview", c.id, c.opening_line, c.script, total],
-    queryFn: () => manage<{ opening_line: string; context: string; estimate: { targets: number; credits: number; max_credits: number } }>({ action: "preview", campaign_id: c.id }),
+    queryFn: () => manage<{ opening_line: string; context: string; estimate: { targets: number; minutes?: number; max_minutes?: number; credits: number; max_credits: number } }>({ action: "preview", campaign_id: c.id }),
   });
   const problems = [!c.script.purpose && "Write the message first.", !c.opening_line?.trim() && "Add an opening line.", !total && "Add at least one person to call."].filter(Boolean) as string[];
   const launch = async () => {
@@ -311,7 +312,11 @@ function ReviewStep({ c, total }: { c: Campaign; total: number }) {
       </div>
       <div className="grid gap-3 sm:grid-cols-3">
         <Stat label="People to call" value={preview?.estimate.targets ?? total} />
-        <Stat label="Estimated credits" value={preview ? `~${preview.estimate.credits}` : "…"} hint={preview ? `Up to ${preview.estimate.max_credits} if every call runs to the limit` : undefined} />
+        {isLocal ? (
+          <Stat label="Estimated minutes" value={preview ? `~${preview.estimate.minutes ?? "…"}` : "…"} hint={preview ? `Up to ${preview.estimate.max_minutes ?? "…"} min · ${Math.floor((local?.call_seconds_remaining ?? 0) / 60)} min left in your package` : undefined} />
+        ) : (
+          <Stat label="Estimated credits" value={preview ? `~${preview.estimate.credits}` : "…"} hint={preview ? `Up to ${preview.estimate.max_credits} if every call runs to the limit` : undefined} />
+        )}
         <Stat label="Calling hours" value={Object.keys(c.schedule.windows ?? {}).length ? `${Object.keys(c.schedule.windows).length} days/week` : "None set"} />
       </div>
       {problems.length > 0 ? <ul className="space-y-1 rounded-xl bg-warning/10 p-4 text-sm">{problems.map((p) => <li key={p}>• {p}</li>)}</ul> : (

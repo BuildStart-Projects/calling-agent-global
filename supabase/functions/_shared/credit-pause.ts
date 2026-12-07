@@ -6,6 +6,9 @@ import { notify } from "./runtime-tools.ts";
 const RESUME_MIN = 0.5; // same as agent-control's go-live check
 
 export async function syncCreditPause(db: SupabaseClient, workspaceId: string): Promise<"paused" | "resumed" | null> {
+  // Local packages have no credits; their pausing is driven by cycles and minutes (local-cycles), never by the wallet.
+  const { data: m } = await db.from("workspaces").select("market").eq("id", workspaceId).maybeSingle();
+  if (m?.market === "local") return null;
   const { data: w } = await db.from("wallet_balance").select("total").eq("workspace_id", workspaceId).maybeSingle();
   const total = Number(w?.total ?? 0);
   if (total <= 0) {

@@ -5,6 +5,8 @@ import { serviceClient } from "../_shared/supabase.ts";
 import { verifyEngine } from "../_shared/hmac.ts";
 import { engine } from "../_shared/engine.ts";
 import { chargeUsage } from "../_shared/credits.ts";
+import type { LocalState } from "../_shared/entitlements.ts";
+import { syncLocalCalling } from "../_shared/local-usage.ts";
 import { aiGenerate, parseJsonObject, MODELS } from "../_shared/llm.ts";
 import { render, template } from "../_shared/templating.ts";
 import { handoff, notify } from "../_shared/runtime-tools.ts";
@@ -203,14 +205,27 @@ async function onCallCompleted(db: Db, agent: Record<string, any>, env: Env) {
     duration_seconds: Number(d.duration_seconds ?? 0), transcript: d.transcripts ?? [], tool_invocations: tools,
     outcome: handoffByTool ? "handoff" : tools.some((t) => t.name === "capture_lead") ? "lead" : "answered",
     campaign_target_id: d.client_ref ?? null,
+    channel: d.channel === "landline" ? "landline" : "whatsapp",
   }, { onConflict: "engine_call_id" }).select("id").single();
 
   if (d.client_ref) await onCampaignCall(db, agent, d.client_ref, Number(d.duration_seconds ?? 0) > 0 ? "answered" : "no_answer", d.call_id);
   await chargeUsage(db, { workspaceId: agent.workspace_id, agentId: agent.id, agentKind: "calling", meter: d.client_ref ? "campaign_call_minutes" : "call_minutes", seconds: Number(d.duration_seconds ?? 0), refType: "call", refId: d.call_id });
+  await recordLocalCall(db, agent, d.call_id, d.channel === "landline" ? "landline" : "whatsapp", Number(d.duration_seconds ?? 0));
   await notify(db, agent.workspace_id, "call", `Call ${direction === "inbound" ? "from" : "to"} ${contact?.name ?? phone ?? "a customer"}`, `${Math.max(1, Math.round(Number(d.duration_seconds ?? 0) / 60))} min · summary on the way`, "/app/calls");
 
   // Summary, claims audit and handoff fallback run after we ack the engine.
   background(summarizeCall(db, agent, contact, call?.id ?? null, d, handoffByTool));
+}
+
+/** Local packages only: counts the call's seconds (WhatsApp + landline pool) and syncs calling/campaigns. No-op for global. */
+async function recordLocalCall(db: Db, agent: Record<string, any>, callId: string, channel: "whatsapp" | "landline", seconds: number) {
+  const { data: ws } = await db.from("workspaces").select("market,plan_id").eq("id", agent.workspace_id).single();
+  if (ws?.market !== "local") return;
+  const { data: st, error } = await db.rpc("local_record_call", { ws: agent.workspace_id, p_call_id: callId, p_channel: channel, p_seconds: Math.round(seconds) });
+  if (error) { console.error(JSON.stringify({ where: "local_record_call", error: error.message })); return; }
+  if (!(st as { recorded?: boolean })?.recorded) return;
+  const { data: plan } = await db.from("plans").select("limits").eq("id", ws.plan_id).maybeSingle();
+  await syncLocalCalling(db, agent.workspace_id, st as LocalState, Number((plan?.limits as Record<string, number> | null)?.max_call_seconds ?? 900));
 }
 
 async function summarizeCall(db: Db, agent: Record<string, any>, contact: any, callRowId: string | null, d: Record<string, any>, handoffByTool: boolean) {

@@ -10,7 +10,7 @@ export type AgentSummary = {
   status: "draft" | "ready" | "live" | "paused";
   wa_status: "not_connected" | "qr" | "connected" | "logged_out";
   wa_phone: string | null;
-  pause_reason?: "user" | "no_credits" | "admin" | null;
+  pause_reason?: "user" | "no_credits" | "admin" | "cycle_ended" | null;
   created_at: string;
 };
 

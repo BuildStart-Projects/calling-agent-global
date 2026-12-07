@@ -6,6 +6,7 @@ import { requireAgentAccess } from "../_shared/supabase.ts";
 import { aiGenerate, addUsage, parseJsonObject, MODELS, type Usage } from "../_shared/llm.ts";
 import { template } from "../_shared/templating.ts";
 import { chargeUsage } from "../_shared/credits.ts";
+import { requireGate } from "../_shared/entitlements.ts";
 import { enforceRateLimit } from "../_shared/ratelimit.ts";
 
 const Body = z.object({
@@ -24,6 +25,8 @@ serveHandler("documents-ingest", async (req) => {
   const parsed = Body.safeParse(await readJson(req));
   if (!parsed.success) throw new HttpError(400, "invalid", "Invalid request.");
   const { agent, workspace, db, user } = await requireAgentAccess(req, parsed.data.agent_id);
+  // Local packages: document upload stops while the cycle has lapsed (D17). Global: unchanged (no gate here).
+  if (workspace.market === "local") await requireGate(db, workspace.id, "orchestrator", 0, "");
   await enforceRateLimit(db, `docs:${user.id}`, 20, 600, "Too many uploads at once. Please wait a few minutes.");
 
   const { data: doc } = await db.from("documents").select("*").eq("id", parsed.data.document_id).eq("agent_id", agent.id).maybeSingle();
