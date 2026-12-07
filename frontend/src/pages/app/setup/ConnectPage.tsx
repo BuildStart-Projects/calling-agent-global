@@ -10,6 +10,7 @@ import { callFunction } from "@/lib/supabase";
 import { useAuth } from "@/features/auth/AuthProvider";
 import { SetupShell } from "@/features/setup/SetupShell";
 import { useAgentKnowledge } from "@/features/knowledge/useAgentKnowledge";
+import { LandlineCard } from "@/features/local/LocalUsage";
 
 type Status = { state: "not_connected" | "qr" | "connecting" | "connected" | "expired"; qr?: string; phone?: string };
 
@@ -120,6 +121,8 @@ export default function ConnectPage() {
           </motion.div>
         )}
       </AnimatePresence>
+      {/* Local packages with landline (§7.5): the account's line, read from my_landline (never the SIP password). */}
+      <div className="mt-6"><LandlineCard /></div>
     </SetupShell>
   );
 }

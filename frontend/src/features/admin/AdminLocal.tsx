@@ -191,7 +191,7 @@ type LocalAccount = {
   cycles: Array<{ id: string; starts_at: string; ends_at: string; status: string; wa_call_seconds: number; landline_call_seconds: number; contacts_used: number;
     payment_amount_minor: number | null; payment_currency: string | null; payment_method: string | null; payment_reference: string | null; plan?: { name: string; key: string } }>;
   adjustments: Array<{ id: string; kind: string; amount: number; note: string; payment_amount_minor: number | null; payment_currency: string | null; created_at: string }>;
-  landline: null | { agent_id: string | null; extension: string; caller_id: string; max_calls: number; enabled: boolean; status: string; last_error: string | null; has_password: boolean };
+  landline: null | { agent_id: string | null; extension: string; caller_id: string; max_calls: number; enabled: boolean; status: string; last_error: string | null; has_password: boolean; last_tested_at?: string | null; last_registered_at?: string | null };
   owner_email: string | null;
 };
 
@@ -211,6 +211,15 @@ export function LocalAccountPanel({ workspaceId, agents, planId }: { workspaceId
   const run = async (key: string, body: Record<string, unknown>, ok: string) => {
     setBusy(key);
     try { await adminApi({ ...body, workspace_id: workspaceId }); toast.success(ok); refresh(); return true; } catch (e) { toast.error((e as Error).message); return false; } finally { setBusy(null); }
+  };
+  const testLine = async () => {
+    setBusy("test");
+    try {
+      const r = await adminApi<{ ok: boolean; status: string; error: string | null; in_pool: boolean }>({ action: "test_landline_line", workspace_id: workspaceId });
+      if (r.ok) toast.success(r.in_pool ? "Line is registered with the PBX" : "Line test passed (registered, then signed off again)");
+      else toast.error(`Line test failed: ${r.error ?? r.status}`);
+      refresh();
+    } catch (e) { toast.error((e as Error).message); } finally { setBusy(null); }
   };
   if (isLoading || !d) return <Skeleton className="h-64" />;
   const s = d.state;
@@ -264,9 +273,11 @@ export function LocalAccountPanel({ workspaceId, agents, planId }: { workspaceId
                 <span className="text-muted-foreground">Extension</span><span>{d.landline.extension} {d.landline.has_password ? "· password saved" : "· no password"}</span>
                 <span className="text-muted-foreground">Max calls</span><span>{d.landline.max_calls}</span>
                 <span className="text-muted-foreground">Status</span><span>{d.landline.enabled ? d.landline.status : "off"}{d.landline.last_error ? ` · ${d.landline.last_error}` : ""}</span>
+                <span className="text-muted-foreground">Last tested</span><span>{d.landline.last_tested_at ? new Date(d.landline.last_tested_at).toLocaleString() : "never"}</span>
               </div>
               <div className="flex flex-wrap items-center gap-2">
                 <Button size="sm" variant="outline" onClick={() => setLine({ extension: d.landline!.extension, password: "", caller_id: d.landline!.caller_id, max_calls: d.landline!.max_calls })}>Edit</Button>
+                <Button size="sm" variant="outline" disabled={Boolean(busy)} onClick={testLine}>{busy === "test" && <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />}Test line</Button>
                 {agents.length > 0 && (
                   <Select value={d.landline.agent_id ?? undefined} onValueChange={(v) => run("agent", { action: "set_landline_agent", agent_id: v }, "Landline agent changed")}>
                     <SelectTrigger className="h-9 w-56"><SelectValue placeholder="Agent that answers" /></SelectTrigger>

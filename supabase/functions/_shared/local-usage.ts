@@ -4,6 +4,7 @@ import type { SupabaseClient } from "npm:@supabase/supabase-js@2";
 import { compileAgent } from "./compile-agent.ts";
 import { notify } from "./runtime-tools.ts";
 import { localState, type LocalState } from "./entitlements.ts";
+import { reloadLandline } from "./landline.ts";
 
 const log = (fields: Record<string, unknown>) => console.log(JSON.stringify({ where: "local-usage", ...fields }));
 
@@ -11,6 +12,7 @@ const log = (fields: Record<string, unknown>) => console.log(JSON.stringify({ wh
 async function pushAgents(db: SupabaseClient, workspaceId: string) {
   const { data: agents } = await db.from("agents").select("id").eq("workspace_id", workspaceId).not("engine_session_id", "is", null);
   for (const a of agents ?? []) await compileAgent(db, a.id, { pushEngine: true }).catch((e) => log({ agent: a.id, push_error: String(e) }));
+  await reloadLandline(db, workspaceId); // the landline's accepting flag and per-call cap follow the same minutes
 }
 
 async function notifyOncePerCycle(db: SupabaseClient, workspaceId: string, s: LocalState, key: string, title: string, body: string, link = "/app/usage") {
@@ -27,6 +29,7 @@ export async function pauseForCycleEnd(db: SupabaseClient, workspaceId: string) 
     .eq("workspace_id", workspaceId).eq("status", "live").select("id");
   for (const a of live ?? []) await compileAgent(db, a.id, { pushEngine: true }).catch((e) => log({ agent: a.id, push_error: String(e) }));
   await db.from("campaigns").update({ status: "paused", pause_reason: "cycle_ended" }).eq("workspace_id", workspaceId).in("status", ["running", "scheduled"]);
+  await reloadLandline(db, workspaceId); // D18: the line keeps ringing but stops answering within seconds
   if (live?.length) {
     await notify(db, workspaceId, "usage", "Your package has ended",
       "Your agents are paused until your package is renewed. Contact BuildStart to renew.", "/app/billing");

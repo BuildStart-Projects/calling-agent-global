@@ -6,6 +6,7 @@ import { engine } from "../_shared/engine.ts";
 import { hasCredits } from "../_shared/credits.ts";
 import { claimContact, getMarket, localState, type LocalState } from "../_shared/entitlements.ts";
 import { notify } from "../_shared/runtime-tools.ts";
+import { landlineFor } from "../_shared/landline.ts";
 import { agentProfile, fillVars, firstName, inCallingWindow, platformSetting, renderCampaignContext, type Schedule } from "../_shared/campaigns.ts";
 
 const STALE_CALL_MS = 20 * 60_000;
@@ -38,7 +39,14 @@ serveHandler("campaign-dispatcher", async (req, { requestId }) => {
     };
     try {
       if (s.end_at && new Date(s.end_at) < now) { await finish(c, "Campaign ended at its scheduled end time."); continue; }
-      if (agent.wa_status !== "connected" || !agent.engine_session_id) { await pause("agent_offline", `“${c.name}” paused`, "WhatsApp is disconnected. Reconnect it, then resume the campaign."); continue; }
+      const landline = c.channel === "landline";
+      let lineMax = Infinity;
+      if (landline) { // §7.5: dialled from the account's landline; WhatsApp isn't needed
+        const { line } = await landlineFor(db, c.workspace_id);
+        if (!line || !line.outbound_enabled || line.agent_id !== agent.id) { await pause("agent_offline", `“${c.name}” paused`, "Your landline isn't available for this agent. Check the landline card on your dashboard, then resume the campaign."); continue; }
+        if (agent.status !== "live") { await pause("agent_offline", `“${c.name}” paused`, "Your agent is paused. Put it live, then resume the campaign."); continue; }
+        lineMax = line.max_calls;
+      } else if (agent.wa_status !== "connected" || !agent.engine_session_id) { await pause("agent_offline", `“${c.name}” paused`, "WhatsApp is disconnected. Reconnect it, then resume the campaign."); continue; }
       // Local packages (minutes, renewal day) vs global credits. The global line is unchanged.
       const market = await getMarket(db, c.workspace_id);
       let local: LocalState | null = null;
@@ -59,7 +67,7 @@ serveHandler("campaign-dispatcher", async (req, { requestId }) => {
 
       // Pacing: concurrency, gap between dials, daily cap.
       const { count: inFlight } = await db.from("campaign_targets").select("id", { count: "exact", head: true }).eq("campaign_id", c.id).eq("status", "calling");
-      let slots = Math.max(0, (s.concurrency ?? 1) - (inFlight ?? 0));
+      let slots = Math.max(0, Math.min(s.concurrency ?? 1, lineMax) - (inFlight ?? 0));
       if (!slots) continue;
       if (c.last_dial_at && Date.now() - +new Date(c.last_dial_at) < (s.gap_seconds ?? 30) * 1000) continue;
       const { count: today } = await db.from("campaign_targets").select("id", { count: "exact", head: true }).eq("campaign_id", c.id).gte("last_attempt_at", new Date(Date.now() - 86_400_000).toISOString());
@@ -78,7 +86,7 @@ serveHandler("campaign-dispatcher", async (req, { requestId }) => {
         const vars = { business_name: profile.name, first_name: firstName(t.name) || t.variables?.first_name || "", ...(t.variables ?? {}) };
 
         // Optional heads-up message, then dial after the lead time.
-        if (s.pre_call_message?.enabled && !t.pre_call_sent_at && t.attempts === 0) {
+        if (!landline && s.pre_call_message?.enabled && !t.pre_call_sent_at && t.attempts === 0) {
           try {
             // Local: the heads-up message counts as a contact; skip it (the call still goes ahead) if the limit is reached.
             const allowed = market === "global" || (Boolean(t.contact_id) && await claimContact(db, c.workspace_id, t.contact_id, "campaign_pre_call"));
@@ -93,18 +101,26 @@ serveHandler("campaign-dispatcher", async (req, { requestId }) => {
           .eq("id", t.id).in("status", ["queued", "notified"]).select("id").maybeSingle();
         if (!claimed) continue;
         try {
-          const r = await engine.startCall(agent.engine_session_id, {
+          const p = {
             phone: t.phone_e164, client_ref: t.id, greeting: fillVars(c.opening_line ?? "", vars),
             context: await renderCampaignContext(db, c, t, profile.name),
             // Local: never longer than the minutes left in the package (global unchanged).
             max_call_seconds: local ? Math.max(1, Math.min(s.max_call_seconds ?? 300, local.call_seconds_remaining ?? 0)) : s.max_call_seconds ?? 300,
-          });
+          };
+          const r = landline ? await engine.startLandlineCall({ agent_id: agent.id, ...p }) : await engine.startCall(agent.engine_session_id, p);
           await db.from("campaign_targets").update({ last_call_id: r.call_id ?? null }).eq("id", t.id);
           await db.from("campaigns").update({ last_dial_at: new Date().toISOString() }).eq("id", c.id);
           stats.dialed++; slots--;
           break; // one dial per campaign per tick keeps the gap honest
         } catch (e) {
           const msg = String(e);
+          const detail = String((e as { detail?: string }).detail ?? "");
+          if (landline && /line_busy|line_not_accepting/.test(detail)) {
+            // The line is full or not accepting right now: put the contact back without using up an attempt.
+            await db.from("campaign_targets").update({ status: "queued", locked_at: null, attempts: t.attempts, next_attempt_at: new Date(Date.now() + 60_000).toISOString() }).eq("id", t.id);
+            if (/line_not_accepting/.test(detail)) log("campaign-dispatcher", requestId, { campaign: c.id, landline_not_accepting: detail.slice(0, 200) });
+            break;
+          }
           const permanent = /invalid|not.?on.?whatsapp|400|404/i.test(msg);
           await db.from("campaign_targets").update({ status: permanent || t.attempts + 1 > 3 ? "failed" : "queued", locked_at: null, next_attempt_at: new Date(Date.now() + 15 * 60_000).toISOString(), outcome_summary: msg.slice(0, 200) }).eq("id", t.id);
           log("campaign-dispatcher", requestId, { campaign: c.id, target: t.id, dial_error: msg.slice(0, 200) });

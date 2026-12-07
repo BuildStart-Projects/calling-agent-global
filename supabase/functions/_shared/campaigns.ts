@@ -15,7 +15,12 @@ const COUNTRY_TZ: Record<string, string> = {
   TH: "Asia/Bangkok", VN: "Asia/Ho_Chi_Minh", CN: "Asia/Shanghai", HK: "Asia/Hong_Kong", JP: "Asia/Tokyo", KR: "Asia/Seoul", AU: "Australia/Sydney", NZ: "Pacific/Auckland",
 };
 
-export function normalizePhone(raw: string, defaultCountry?: string | null): { e164: string; tz: string | null } | null {
+export function normalizePhone(raw: string, defaultCountry?: string | null, opts?: { landline?: boolean }): { e164: string; tz: string | null } | null {
+  if (opts?.landline) { // landline campaigns: any valid Sri Lankan number, fixed lines included (D21)
+    const p = parsePhoneNumberFromString(String(raw).trim(), "LK");
+    if (!p || !p.isValid() || p.country !== "LK" || !/^\+94\d{9}$/.test(p.number)) return null;
+    return { e164: p.number, tz: "Asia/Colombo" };
+  }
   const p = parsePhoneNumberFromString(String(raw).trim(), (defaultCountry ?? undefined) as CountryCode | undefined);
   if (!p || !p.isValid()) return null;
   const type = p.getType();

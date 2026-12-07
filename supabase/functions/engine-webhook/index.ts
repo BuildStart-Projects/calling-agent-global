@@ -68,6 +68,8 @@ function normalizeNumber(n?: string | null): string | null {
 }
 
 async function upsertContact(db: Db, agent: Record<string, any>, phone: string | null, jid: string | null, name?: string | null) {
+  jid = jid || null; // landline events carry peer_jid ""
+  if (!phone && !jid) return null; // withheld landline caller: no contact to attach
   const ws = agent.workspace_id;
   const q = phone ? db.from("contacts").select("*").eq("workspace_id", ws).eq("phone_e164", phone) : db.from("contacts").select("*").eq("workspace_id", ws).eq("wa_jid", jid);
   const { data: found } = await q.maybeSingle();
@@ -165,15 +167,32 @@ async function onOwnerSent(db: Db, agent: Record<string, any>, env: Env) {
   }).eq("id", convo.id);
 }
 
+// Why a landline call rang without being answered (D18) or got a busy tone (D25); shown as the call summary.
+const LANDLINE_MISSED: Record<string, string> = {
+  quota_blocked: "Rang while your call minutes were used up, so it wasn't answered.",
+  cycle_ended: "Rang after your package ended, so it wasn't answered.",
+  line_busy: "Your landline was busy (all lines in use), so the caller heard a busy tone.",
+  agent_offline: "Rang while the landline agent was offline, so it wasn't answered.",
+  no_agent: "Rang before an agent was linked to your landline, so it wasn't answered.",
+  account_suspended: "Rang while the account was suspended, so it wasn't answered.",
+  config_stale: "Rang while the voice engine couldn't confirm your package, so it wasn't answered.",
+  media_failed: "The call couldn't connect (audio problem).",
+  setup_failed: "The call couldn't connect.",
+};
+
 async function onCallMissed(db: Db, agent: Record<string, any>, env: Env) {
   const d = env.data;
+  const landline = d.channel === "landline";
   const phone = normalizeNumber(d.caller_number) ?? phoneFromJid(d.peer_jid);
-  const contact = await upsertContact(db, agent, phone, d.peer_jid ?? null, null);
+  const contact = await upsertContact(db, agent, phone, d.peer_jid || null, null);
+  const summary = landline ? LANDLINE_MISSED[String(d.reason)] ?? "Missed landline call."
+    : d.auto_callback_scheduled ? "Missed call — your AI called them back." : d.reason === "agent_disabled" ? "Call rang through to your phone (agent paused)." : "Missed call.";
   await db.from("calls").upsert({
     agent_id: agent.id, workspace_id: agent.workspace_id, engine_call_id: d.call_id, contact_id: contact?.id ?? null,
-    direction: "inbound", caller_number: phone ?? d.caller_number, started_at: new Date(env.occurred_at).toISOString(),
-    outcome: d.reason === "agent_disabled" ? "agent_disabled" : "missed",
-    summary: d.auto_callback_scheduled ? "Missed call — your AI called them back." : d.reason === "agent_disabled" ? "Call rang through to your phone (agent paused)." : "Missed call.",
+    direction: "inbound", caller_number: phone ?? d.caller_number,
+    started_at: d.started_at ? new Date(d.started_at).toISOString() : new Date(env.occurred_at).toISOString(),
+    outcome: d.reason === "agent_disabled" ? "agent_disabled" : "missed", summary,
+    channel: landline ? "landline" : "whatsapp",
   }, { onConflict: "engine_call_id" });
 }
 
@@ -185,11 +204,17 @@ async function onCallEnded(db: Db, agent: Record<string, any>, env: Env) {
     agent_id: agent.id, workspace_id: agent.workspace_id, engine_call_id: d.call_id, contact_id: contact?.id ?? null,
     direction: d.direction === "auto-callback" ? "auto-callback" : "outbound", caller_number: phone ?? d.caller_number,
     started_at: d.started_at ? new Date(d.started_at).toISOString() : null, ended_at: d.ended_at ? new Date(d.ended_at).toISOString() : null,
-    outcome: "unanswered", summary: `No answer (${d.end_reason ?? "unanswered"}).`,
+    outcome: "unanswered", summary: d.channel === "landline" ? LANDLINE_ENDED[String(d.end_reason)] ?? `Not connected (${d.end_reason ?? "unanswered"}).` : `No answer (${d.end_reason ?? "unanswered"}).`,
     campaign_target_id: d.client_ref ?? null,
+    channel: d.channel === "landline" ? "landline" : "whatsapp",
   }, { onConflict: "engine_call_id" });
   if (d.client_ref) await onCampaignCall(db, agent, d.client_ref, /busy|reject|declin/i.test(String(d.end_reason ?? "")) ? "busy" : /fail|error|invalid|not_on_whatsapp/i.test(String(d.end_reason ?? "")) ? "failed" : "no_answer", d.call_id);
 }
+
+const LANDLINE_ENDED: Record<string, string> = {
+  busy: "The number was busy.", no_answer: "No answer.", invalid_number: "The number doesn't exist or can't be called.",
+  rejected: "The call was declined.", failed: "The call couldn't be placed.", media_failed: "The call connected but no audio got through.",
+};
 
 async function onCallCompleted(db: Db, agent: Record<string, any>, env: Env) {
   const d = env.data;

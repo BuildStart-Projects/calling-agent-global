@@ -14,6 +14,7 @@ type Call = {
   id: string; direction: "inbound" | "outbound" | "auto-callback"; caller_number: string | null; started_at: string | null; duration_seconds: number;
   outcome: string; summary: string | null; transcript: Array<{ role: string; text: string }>; flags: Array<{ claim: string; reason: string }>;
   recording_key: string | null; recording_expired_at?: string | null; contact: { name: string | null } | null; created_at: string;
+  channel?: "whatsapp" | "landline";
 };
 const OUTCOME: Record<string, { label: string; cls: string }> = {
   answered: { label: "Answered", cls: "bg-success/10 text-success" }, lead: { label: "Lead", cls: "bg-info/10 text-info" },
@@ -27,6 +28,7 @@ export default function CallsPage() {
   const { workspace } = useAuth();
   const qc = useQueryClient();
   const [filter, setFilter] = useState<(typeof FILTERS)[number][0]>("all");
+  const [channel, setChannel] = useState<"all" | "whatsapp" | "landline">("all");
   const [open, setOpen] = useState<Call | null>(null);
   const { data, isLoading } = useQuery({
     queryKey: ["calls", workspace?.id],
@@ -42,14 +44,18 @@ export default function CallsPage() {
     const ch = supabase.channel("calls-live").on("postgres_changes", { event: "*", schema: "public", table: "calls", filter: `workspace_id=eq.${workspace.id}` }, () => qc.invalidateQueries({ queryKey: ["calls"] })).subscribe();
     return () => { supabase.removeChannel(ch); };
   }, [workspace?.id, qc]);
-  const rows = useMemo(() => (data ?? []).filter((c) => filter === "all" || c.direction === filter), [data, filter]);
+  const hasLandline = useMemo(() => (data ?? []).some((c) => c.channel === "landline"), [data]);
+  const rows = useMemo(() => (data ?? []).filter((c) => (filter === "all" || c.direction === filter) && (channel === "all" || (c.channel ?? "whatsapp") === channel)), [data, filter, channel]);
 
   return (
     <>
       <PageHeader title="Calls" description="Every call your agent handled — summary, recording and transcript." />
       <PageBody className="space-y-4">
-        <div className="flex gap-1.5">
+        <div className="flex flex-wrap gap-1.5">
           {FILTERS.map(([k, l]) => <button key={k} onClick={() => setFilter(k)} className={cn("rounded-full px-3 py-1.5 text-sm", filter === k ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground hover:text-foreground")}>{l}</button>)}
+          {hasLandline && <span className="mx-1 w-px self-stretch bg-border" aria-hidden />}
+          {hasLandline && ([["all", "All lines"], ["whatsapp", "WhatsApp"], ["landline", "Landline"]] as const).map(([k, l]) =>
+            <button key={k} onClick={() => setChannel(k)} className={cn("rounded-full px-3 py-1.5 text-sm", channel === k ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground hover:text-foreground")}>{l}</button>)}
         </div>
         {isLoading ? <Skeleton className="h-64 rounded-xl" /> : !rows.length ? (
           <EmptyState icon={Phone} title="No calls yet" description="When customers call your WhatsApp number, your agent answers and the call appears here with a summary." />
@@ -64,6 +70,7 @@ export default function CallsPage() {
                   <span className="min-w-0 flex-1">
                     <span className="flex items-center gap-2">
                       <span className="truncate font-medium">{c.contact?.name ?? c.caller_number ?? "Unknown"}</span>
+                      {c.channel === "landline" && <span className="rounded-full bg-info/10 px-2 py-0.5 text-[11px] font-medium text-info">Landline</span>}
                       {c.flags?.length > 0 && <AlertTriangle className="h-3.5 w-3.5 text-warning" aria-label="Needs review" />}
                     </span>
                     <span className="block truncate text-sm text-muted-foreground">{c.summary ?? (c.duration_seconds ? "Summary on the way…" : "")}</span>
@@ -102,7 +109,7 @@ function CallDetail({ call }: { call: Call }) {
     <>
       <SheetHeader>
         <SheetTitle>{call.contact?.name ?? call.caller_number ?? "Call"}</SheetTitle>
-        <p className="text-sm text-muted-foreground">{call.started_at ? format(new Date(call.started_at), "PPp") : ""} · {call.direction}</p>
+        <p className="text-sm text-muted-foreground">{call.started_at ? format(new Date(call.started_at), "PPp") : ""} · {call.direction}{call.channel === "landline" ? " · landline" : ""}</p>
       </SheetHeader>
       <div className="mt-6 space-y-5">
         {call.summary && <div className="rounded-xl border bg-accent/50 p-4 text-sm"><p className="mb-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Summary</p>{call.summary}</div>}

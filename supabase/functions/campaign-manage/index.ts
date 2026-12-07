@@ -6,6 +6,7 @@ import { aiGenerate, MODELS, parseJsonObject } from "../_shared/llm.ts";
 import { chargeUsage } from "../_shared/credits.ts";
 import { requireGate } from "../_shared/entitlements.ts";
 import { render, template } from "../_shared/templating.ts";
+import { landlineFor } from "../_shared/landline.ts";
 import { agentProfile, fillVars, firstName, normalizePhone, platformSetting, quickAudience, renderCampaignContext, type AudienceRow, type QuickType, type Schedule } from "../_shared/campaigns.ts";
 
 const QUICK = ["leads_24h", "missed_callers", "confirm_tomorrow", "retry_no_answers", "win_back", "follow_up_inquiries", "feedback"] as const;
@@ -23,9 +24,9 @@ const QUICK_BRIEF: Record<QuickType, string> = {
 
 const Row = z.object({ phone: z.string().min(4).max(40), name: z.string().max(120).optional().nullable(), vars: z.record(z.string().max(300)).optional() });
 const Body = z.discriminatedUnion("action", [
-  z.object({ action: z.literal("draft"), agent_id: z.string().uuid(), goal_type: z.enum(GOAL).default("custom"), brief: z.string().max(1500).optional(), quick: z.enum(QUICK).optional() }),
+  z.object({ action: z.literal("draft"), agent_id: z.string().uuid(), goal_type: z.enum(GOAL).default("custom"), brief: z.string().max(1500).optional(), quick: z.enum(QUICK).optional(), channel: z.enum(["whatsapp", "landline"]).default("whatsapp") }),
   z.object({ action: z.literal("generate_script"), campaign_id: z.string().uuid(), brief: z.string().min(5).max(1500) }),
-  z.object({ action: z.literal("update"), campaign_id: z.string().uuid(), patch: z.object({ name: z.string().min(1).max(120).optional(), goal_type: z.enum(GOAL).optional(), script: z.record(z.unknown()).optional(), opening_line: z.string().max(400).optional(), schedule: z.record(z.unknown()).optional() }) }),
+  z.object({ action: z.literal("update"), campaign_id: z.string().uuid(), patch: z.object({ name: z.string().min(1).max(120).optional(), goal_type: z.enum(GOAL).optional(), script: z.record(z.unknown()).optional(), opening_line: z.string().max(400).optional(), schedule: z.record(z.unknown()).optional(), channel: z.enum(["whatsapp", "landline"]).optional() }) }),
   z.object({ action: z.literal("add_rows"), campaign_id: z.string().uuid(), rows: z.array(Row).max(5000), source: z.string().max(120).optional() }),
   z.object({ action: z.literal("add_contacts"), campaign_id: z.string().uuid(), contact_ids: z.array(z.string().uuid()).max(5000).optional(), tag: z.string().max(60).optional() }),
   z.object({ action: z.literal("add_quick"), campaign_id: z.string().uuid(), quick: z.enum(QUICK) }),
@@ -67,9 +68,11 @@ serveHandler("campaign-manage", async (req) => {
     case "draft": {
       if (agent.type === "messaging") throw new HttpError(400, "no_calling", "This agent doesn't make calls.");
       const goal = body.quick ? QUICK_GOAL[body.quick] : body.goal_type;
+      if (body.channel === "landline") await requireLandline();
+      const baseSchedule = { ...DEFAULT_SCHEDULE, daily_cap: (await platformSetting(db, "campaign_safety", { default_daily_cap: 80 })).default_daily_cap };
       const { data: c, error } = await db.from("campaigns").insert({
         workspace_id: agent.workspace_id, agent_id: agent.id, name: body.quick ? quickName(body.quick) : "New campaign", goal_type: goal,
-        schedule: { ...DEFAULT_SCHEDULE, daily_cap: (await platformSetting(db, "campaign_safety", { default_daily_cap: 80 })).default_daily_cap }, created_by: user.id,
+        schedule: body.channel === "landline" ? await sanitizeSchedule(baseSchedule, "landline") : baseSchedule, created_by: user.id, channel: body.channel,
       }).select("*").single();
       if (error) throw error;
       campaign = c;
@@ -82,7 +85,13 @@ serveHandler("campaign-manage", async (req) => {
     case "update": {
       editable();
       const patch: Record<string, unknown> = { ...body.patch };
-      if (body.patch.schedule) patch.schedule = await sanitizeSchedule({ ...campaign!.schedule, ...body.patch.schedule });
+      const channel = body.patch.channel ?? campaign!.channel ?? "whatsapp";
+      if (body.patch.channel && body.patch.channel !== campaign!.channel) {
+        const { count } = await db.from("campaign_targets").select("id", { count: "exact", head: true }).eq("campaign_id", campaign!.id);
+        if (count) throw new HttpError(409, "has_targets", "Remove the contacts before changing between WhatsApp and landline.");
+        if (channel === "landline") await requireLandline();
+      }
+      if (body.patch.schedule || body.patch.channel) patch.schedule = await sanitizeSchedule({ ...campaign!.schedule, ...(body.patch.schedule ?? {}) }, channel);
       if (body.patch.script) patch.script = { ...campaign!.script, ...body.patch.script };
       const { data } = await db.from("campaigns").update(patch).eq("id", campaign!.id).select("*").single();
       return json(req, { campaign: data });
@@ -117,7 +126,8 @@ serveHandler("campaign-manage", async (req) => {
       const flags = await platformSetting(db, "feature_flags", { campaigns_live: false });
       if (!flags.campaigns_live) throw new HttpError(403, "campaigns_disabled", "Campaign calling isn't enabled on this platform yet.");
       if (!user.email_confirmed_at) throw new HttpError(403, "email_unverified", "Verify your email before launching a campaign.");
-      if (agent.wa_status !== "connected") throw new HttpError(409, "not_connected", "Connect WhatsApp before launching.");
+      if (campaign!.channel === "landline") await requireLandline(true);
+      else if (agent.wa_status !== "connected") throw new HttpError(409, "not_connected", "Connect WhatsApp before launching.");
       if (agent.status !== "live") throw new HttpError(409, "agent_not_live", "Put your agent live before launching.");
       if (!campaign!.opening_line?.trim() || !campaign!.script?.purpose) throw new HttpError(400, "no_script", "Add a purpose and opening line first.");
       const est = await estimate(campaign!);
@@ -141,7 +151,8 @@ serveHandler("campaign-manage", async (req) => {
     }
     case "resume": {
       if (campaign!.status !== "paused") throw new HttpError(409, "not_paused", "Campaign isn't paused.");
-      if (agent.wa_status !== "connected") throw new HttpError(409, "not_connected", "Reconnect WhatsApp first.");
+      if (campaign!.channel === "landline") await requireLandline(true);
+      else if (agent.wa_status !== "connected") throw new HttpError(409, "not_connected", "Reconnect WhatsApp first.");
       await requireGate(db, workspace.id, "dial", 1, "Top up to resume.");
       const { data } = await db.from("campaigns").update({ status: "running", pause_reason: null }).eq("id", campaign!.id).select("*").single();
       return json(req, { campaign: data });
@@ -159,6 +170,15 @@ serveHandler("campaign-manage", async (req) => {
   }
 
   // ───────── helpers (closures over agent/profile) ─────────
+  /** Landline campaigns need the package's landline (§7.5); with forThisAgent, the line must also answer for this agent. */
+  async function requireLandline(forThisAgent = false) {
+    const { line, reason } = await landlineFor(db, agent.workspace_id);
+    if (!line) throw new HttpError(409, reason ?? "no_landline", "Landline calling isn't available on this account.");
+    if (!line.outbound_enabled) throw new HttpError(409, "landline_outbound_off", "Outbound calls are switched off on your landline. Contact BuildStart.");
+    if (forThisAgent && line.agent_id !== agent.id) throw new HttpError(409, "landline_other_agent", "Your landline is linked to another agent. Change it on the dashboard, or use that agent for this campaign.");
+    return line;
+  }
+
   function toRow(a: AudienceRow) { return { phone: a.phone, name: a.name, vars: a.variables, contact_id: a.contact_id }; }
 
   async function writeScript(c: Record<string, any>, brief: string) {
@@ -189,7 +209,7 @@ serveHandler("campaign-manage", async (req) => {
     let invalid = 0, duplicates = 0, skippedDnc = 0;
     const out: Record<string, unknown>[] = [];
     for (const r of rows) {
-      const n = normalizePhone(r.phone, profile.country);
+      const n = normalizePhone(r.phone, profile.country, { landline: c.channel === "landline" });
       if (!n) { invalid++; continue; }
       if (seen.has(n.e164)) { duplicates++; continue; }
       seen.add(n.e164);
@@ -215,7 +235,10 @@ serveHandler("campaign-manage", async (req) => {
     return { added: out.length, invalid, duplicates, dnc: skippedDnc };
   }
 
-  async function sanitizeSchedule(s: Record<string, any>): Promise<Schedule> {
+  async function sanitizeSchedule(s: Record<string, any>, channel: string = campaign?.channel ?? "whatsapp"): Promise<Schedule> {
+    const landline = channel === "landline";
+    // Landline: WhatsApp messages can't reach landline numbers, and pacing can't exceed the line's simultaneous calls.
+    const lineMax = landline ? (await landlineFor(db, agent.workspace_id)).line?.max_calls ?? 1 : Infinity;
     const safety = await platformSetting(db, "campaign_safety", { max_daily_cap: 300 });
     const hhmm = /^([01]\d|2[0-3]):[0-5]\d$/;
     const windows: Schedule["windows"] = {};
@@ -228,11 +251,11 @@ serveHandler("campaign-manage", async (req) => {
     const text = (v: unknown, d: string) => (typeof v === "string" ? v.slice(0, 400) : d);
     return {
       start_at: iso(s.start_at), end_at: iso(s.end_at), window_tz: s.window_tz === "business" ? "business" : "contact", windows,
-      concurrency: clamp(s.concurrency, 1, profile.limits.max_concurrent_campaign_calls ?? 1, 1),
+      concurrency: clamp(s.concurrency, 1, Math.min(profile.limits.max_concurrent_campaign_calls ?? 1, lineMax), 1),
       gap_seconds: clamp(s.gap_seconds, 10, 600, 30), daily_cap: clamp(s.daily_cap, 1, safety.max_daily_cap, 80),
       retries: { max: clamp(s.retries?.max, 0, 3, 1), spacing_minutes: clamp(s.retries?.spacing_minutes, 30, 1440, 120) },
-      pre_call_message: { enabled: Boolean(s.pre_call_message?.enabled), lead_minutes: clamp(s.pre_call_message?.lead_minutes, 2, 120, 10), text: text(s.pre_call_message?.text, DEFAULT_SCHEDULE.pre_call_message!.text!) },
-      no_answer_message: { enabled: Boolean(s.no_answer_message?.enabled), text: text(s.no_answer_message?.text, DEFAULT_SCHEDULE.no_answer_message!.text!) },
+      pre_call_message: { enabled: !landline && Boolean(s.pre_call_message?.enabled), lead_minutes: clamp(s.pre_call_message?.lead_minutes, 2, 120, 10), text: text(s.pre_call_message?.text, DEFAULT_SCHEDULE.pre_call_message!.text!) },
+      no_answer_message: { enabled: !landline && Boolean(s.no_answer_message?.enabled), text: text(s.no_answer_message?.text, DEFAULT_SCHEDULE.no_answer_message!.text!) },
       max_call_seconds: clamp(s.max_call_seconds, 60, profile.limits.max_call_seconds ?? 600, Math.min(300, profile.limits.max_call_seconds ?? 300)),
     };
   }

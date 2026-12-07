@@ -8,7 +8,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export async function onCampaignCall(db: SupabaseClient, agent: Record<string, any>, targetId: string, result: "answered" | "no_answer" | "busy" | "failed", callId: string) {
   if (!UUID.test(targetId)) return;
-  const { data: t } = await db.from("campaign_targets").select("*, campaign:campaigns(id,agent_id,schedule,status)").eq("id", targetId).maybeSingle();
+  const { data: t } = await db.from("campaign_targets").select("*, campaign:campaigns(id,agent_id,schedule,status,channel)").eq("id", targetId).maybeSingle();
   if (!t || t.campaign?.agent_id !== agent.id) return; // client_ref must belong to this agent
   const s = (t.campaign.schedule ?? {}) as Schedule;
   if (result === "answered") {
@@ -28,7 +28,7 @@ export async function onCampaignCall(db: SupabaseClient, agent: Record<string, a
   }
   await db.from("campaign_targets").update({ status: result === "failed" ? "failed" : result, last_call_id: callId, locked_at: null }).eq("id", t.id);
   const msg = s.no_answer_message;
-  if (result !== "failed" && msg?.enabled && msg.text && !t.final_message_sent && agent.engine_session_id && agent.wa_status === "connected") {
+  if (result !== "failed" && t.campaign.channel !== "landline" && msg?.enabled && msg.text && !t.final_message_sent && agent.engine_session_id && agent.wa_status === "connected") {
     try {
       // Local packages: the follow-up counts as a contact; skip it if the contact limit is reached (global: always allowed).
       if (!t.contact_id || !(await claimContact(db, agent.workspace_id, t.contact_id, "campaign_follow_up"))) {

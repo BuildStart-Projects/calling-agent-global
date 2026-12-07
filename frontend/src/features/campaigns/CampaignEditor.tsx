@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, Check, FileUp, Loader2, Plus, Sparkles, Trash2, Users, X } from "lucide-react";
+import { ArrowLeft, Check, FileUp, Loader2, MessageCircle, Phone, Plus, Sparkles, Trash2, Users, X } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -119,6 +119,32 @@ function MessageStep({ c }: { c: Campaign }) {
 }
 
 // ───────── Step 2: audience ─────────
+/** Local packages with landline (§7.5): choose whether the campaign calls from WhatsApp or the landline. Locked once contacts are added. */
+function ChannelPicker({ c, hasTargets }: { c: Campaign; hasTargets: boolean }) {
+  const { local } = useAuth();
+  const save = useSave(c);
+  if (!local?.landline) return null;
+  const current = c.channel ?? "whatsapp";
+  const opts: Array<["whatsapp" | "landline", string, string, typeof Phone]> = [
+    ["whatsapp", "WhatsApp", "Calls go out from your WhatsApp number. Mobile numbers only.", MessageCircle],
+    ["landline", "Landline", "Calls go out from your landline number. Any Sri Lankan number, landlines included.", Phone],
+  ];
+  return (
+    <div className="surface p-4">
+      <p className="font-medium">Call from</p>
+      <div className="mt-3 grid gap-3 sm:grid-cols-2">
+        {opts.map(([v, title, hint, Icon]) => (
+          <button key={v} disabled={hasTargets && v !== current} onClick={() => v !== current && save({ channel: v }, false)}
+            className={cn("flex items-start gap-3 rounded-xl border p-3 text-left disabled:opacity-50", v === current ? "border-brand-500 bg-accent/40" : "hover:border-brand-500/60")}>
+            <Icon className="mt-0.5 h-4 w-4 text-brand-600" /><span><span className="block text-sm font-medium">{title}</span><span className="block text-xs text-muted-foreground">{hint}</span></span>
+          </button>
+        ))}
+      </div>
+      {hasTargets && <p className="mt-2 text-xs text-muted-foreground">Remove the contacts to switch between WhatsApp and landline.</p>}
+    </div>
+  );
+}
+
 function AudienceStep({ c, targets }: { c: Campaign; targets: Array<{ id: string; phone_e164: string; name: string | null; status: string }> }) {
   const { workspace } = useAuth();
   const qc = useQueryClient();
@@ -129,11 +155,13 @@ function AudienceStep({ c, targets }: { c: Campaign; targets: Array<{ id: string
   const [busy, setBusy] = useState(false);
   const [contactsOpen, setContactsOpen] = useState(false);
   const refresh = () => qc.invalidateQueries({ queryKey: ["campaign", c.id] });
+  const landline = c.channel === "landline";
+  const kind = landline ? "Sri Lankan numbers" : "mobile numbers";
   const report = (r: AddResult) => toast.success(`${r.added} added${r.duplicates ? ` · ${r.duplicates} duplicates` : ""}${r.invalid ? ` · ${r.invalid} invalid` : ""}${r.dnc ? ` · ${r.dnc} on do-not-call` : ""}`);
 
   const onFile = async (f: File) => {
     setParsing("Reading file…");
-    try { const r = await extractNumbers(f, workspace?.country ?? null, (l) => setParsing(l)); if (!r.rows.length) toast.error("No mobile numbers found in that file."); else setPending({ ...r, source: f.name.slice(0, 80) }); }
+    try { const r = await extractNumbers(f, workspace?.country ?? null, (l) => setParsing(l), landline); if (!r.rows.length) toast.error(`No ${kind} found in that file.`); else setPending({ ...r, source: f.name.slice(0, 80) }); }
     catch { toast.error("Couldn't read that file."); } finally { setParsing(null); }
   };
   const commit = async (rows: ImportResult["rows"], source: string) => {
@@ -150,6 +178,7 @@ function AudienceStep({ c, targets }: { c: Campaign; targets: Array<{ id: string
 
   return (
     <div className="space-y-6">
+      <ChannelPicker c={c} hasTargets={targets.length > 0} />
       <div className="grid gap-3 sm:grid-cols-3">
         <button onClick={() => fileRef.current?.click()} className="surface flex flex-col items-start gap-1 p-4 text-left hover:border-brand-500/60">
           <FileUp className="h-5 w-5 text-brand-600" /><span className="font-medium">Upload a file</span><span className="text-xs text-muted-foreground">Excel, CSV, contacts (.vcf), PDF, Word or a photo of a list</span>
@@ -160,7 +189,7 @@ function AudienceStep({ c, targets }: { c: Campaign; targets: Array<{ id: string
         <div className="surface p-4">
           <Label htmlFor="paste" className="font-medium">Paste numbers</Label>
           <Textarea id="paste" rows={2} className="mt-2 text-sm" value={paste} onChange={(e) => setPaste(e.target.value)} placeholder="+94 77 123 4567, Nimali" />
-          <Button size="sm" className="mt-2" disabled={!paste.trim() || busy} onClick={() => { const r = fromText(paste, workspace?.country ?? null); if (r.rows.length) commit(r.rows, "pasted"); else toast.error("No mobile numbers found."); }}>Add</Button>
+          <Button size="sm" className="mt-2" disabled={!paste.trim() || busy} onClick={() => { const r = fromText(paste, workspace?.country ?? null, landline); if (r.rows.length) commit(r.rows, "pasted"); else toast.error(`No ${kind} found.`); }}>Add</Button>
         </div>
       </div>
       <input ref={fileRef} type="file" accept={IMPORT_ACCEPT} hidden onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) onFile(f); }} />
@@ -169,9 +198,9 @@ function AudienceStep({ c, targets }: { c: Campaign; targets: Array<{ id: string
       {pending && (
         <div className="surface p-4">
           <div className="flex items-start justify-between gap-3">
-            <div><p className="font-medium">Found {pending.rows.length} mobile numbers in {pending.source}</p>
+            <div><p className="font-medium">Found {pending.rows.length} {kind} in {pending.source}</p>
               {pending.columns && <p className="text-xs text-muted-foreground">Phone column “{pending.columns.phone}”{pending.columns.name ? ` · name column “${pending.columns.name}”` : ""}{pending.columns.extra.length ? ` · also using ${pending.columns.extra.join(", ")}` : ""}</p>}
-              {pending.scanned > pending.rows.length && <p className="text-xs text-muted-foreground">{pending.scanned - pending.rows.length} rows skipped (landlines or invalid).</p>}
+              {pending.scanned > pending.rows.length && <p className="text-xs text-muted-foreground">{pending.scanned - pending.rows.length} rows skipped ({landline ? "not Sri Lankan or invalid" : "landlines or invalid"}).</p>}
             </div>
             <Button variant="ghost" size="icon" onClick={() => setPending(null)} aria-label="Discard"><X className="h-4 w-4" /></Button>
           </div>
@@ -267,12 +296,14 @@ function ScheduleStep({ c }: { c: Campaign }) {
         <div className="space-y-1.5"><Label htmlFor="spacing">Wait before retry</Label>
           <Select value={String(s.retries.spacing_minutes)} onValueChange={(v) => commit({ ...s, retries: { ...s.retries, spacing_minutes: +v } })}><SelectTrigger id="spacing"><SelectValue /></SelectTrigger><SelectContent>{[[30, "30 minutes"], [60, "1 hour"], [120, "2 hours"], [240, "4 hours"], [1440, "Next day"]].map(([v, l]) => <SelectItem key={v} value={String(v)}>{l}</SelectItem>)}</SelectContent></Select></div>
       </div>
-      <div className="surface space-y-4 p-5">
+      {c.channel === "landline" ? (
+        <p className="surface p-5 text-sm text-muted-foreground">Landline campaigns don't send WhatsApp messages: the numbers you call may not have WhatsApp.</p>
+      ) : <div className="surface space-y-4 p-5">
         <MsgToggle title="Send a WhatsApp heads-up before calling" hint="Customers answer more often when they expect the call." on={s.pre_call_message.enabled} text={s.pre_call_message.text}
           onToggle={(on) => commit({ ...s, pre_call_message: { ...s.pre_call_message, enabled: on } })} onText={(t) => commit({ ...s, pre_call_message: { ...s.pre_call_message, text: t } })} />
         <MsgToggle title="Send a WhatsApp message if they never answer" hint="Sent once, after the last attempt." on={s.no_answer_message.enabled} text={s.no_answer_message.text}
           onToggle={(on) => commit({ ...s, no_answer_message: { ...s.no_answer_message, enabled: on } })} onText={(t) => commit({ ...s, no_answer_message: { ...s.no_answer_message, text: t } })} />
-      </div>
+      </div>}
     </div>
   );
 }

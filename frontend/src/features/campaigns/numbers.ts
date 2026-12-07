@@ -8,16 +8,22 @@ export type ImportResult = { rows: ImportRow[]; columns?: { phone: string; name:
 export const IMPORT_ACCEPT = ".csv,.tsv,.txt,.xlsx,.xls,.ods,.vcf,.pdf,.docx,.png,.jpg,.jpeg,.webp";
 const SHEETJS = "https://cdn.sheetjs.com/xlsx-0.20.3/package/xlsx.mjs";
 
-export function isMobileLike(raw: string, country?: string | null) {
+/** WhatsApp campaigns: mobile-capable numbers. Landline campaigns (landline=true): Sri Lankan numbers only, fixed lines included. */
+export function isMobileLike(raw: string, country?: string | null, landline = false) {
+  if (landline) {
+    const p = parsePhoneNumberFromString(raw, "LK");
+    return p?.isValid() && p.country === "LK" && /^\+94\d{9}$/.test(p.number) ? p.number : null;
+  }
   const p = parsePhoneNumberFromString(raw, (country ?? undefined) as CountryCode | undefined);
   if (!p?.isValid()) return null;
   const t = p.getType();
   return t === "FIXED_LINE" || t === "TOLL_FREE" || t === "PREMIUM_RATE" || t === "SHARED_COST" ? null : p.number;
 }
 
-export async function extractNumbers(file: File, country: string | null, onProgress: ProgressFn = () => {}): Promise<ImportResult> {
+export async function extractNumbers(file: File, country: string | null, onProgress: ProgressFn = () => {}, landline = false): Promise<ImportResult> {
+  if (landline) country = "LK";
   const name = file.name.toLowerCase();
-  if (/\.(csv|tsv)$/.test(name)) return fromTable(parseCsv(await file.text(), name.endsWith(".tsv") ? "\t" : undefined), country);
+  if (/\.(csv|tsv)$/.test(name)) return fromTable(parseCsv(await file.text(), name.endsWith(".tsv") ? "\t" : undefined), country, landline);
   if (/\.(xlsx|xls|ods)$/.test(name)) {
     onProgress("Reading spreadsheet…");
     const XLSX = await import(/* @vite-ignore */ SHEETJS);
@@ -27,19 +33,20 @@ export async function extractNumbers(file: File, country: string | null, onProgr
       const rows = XLSX.utils.sheet_to_json(wb.Sheets[sn], { header: 1, raw: false, defval: "" }) as unknown[][];
       all.push(...rows.map((r) => r.map((c) => String(c ?? "").trim())));
     }
-    return fromTable(all, country);
+    return fromTable(all, country, landline);
   }
-  if (name.endsWith(".vcf")) return fromVcf(await file.text(), country);
+  if (name.endsWith(".vcf")) return fromVcf(await file.text(), country, landline);
   const { text } = await extractText(file, onProgress);
-  return fromText(text, country);
+  return fromText(text, country, landline);
 }
 
-export function fromText(text: string, country: string | null): ImportResult {
+export function fromText(text: string, country: string | null, landline = false): ImportResult {
+  if (landline) country = "LK";
   const rows: ImportRow[] = [];
   const seen = new Set<string>();
   for (const line of text.split(/\r?\n/)) {
     for (const m of findPhoneNumbersInText(line, { defaultCountry: (country ?? undefined) as CountryCode | undefined })) {
-      const e164 = isMobileLike(m.number.number, country);
+      const e164 = isMobileLike(m.number.number, country, landline);
       if (!e164 || seen.has(e164)) continue;
       seen.add(e164);
       // A name is the words right before the number on the same line (or right after it), if they look like a name.
@@ -57,19 +64,19 @@ function looksLikeName(v: string): string | null {
   return c !== c.toLowerCase() || c === c.toUpperCase() ? v : null; // capitalised, or a script without case
 }
 
-function fromVcf(text: string, country: string | null): ImportResult {
+function fromVcf(text: string, country: string | null, landline = false): ImportResult {
   const rows: ImportRow[] = [];
   for (const card of text.split(/BEGIN:VCARD/i).slice(1)) {
     const fn = card.match(/^FN[^:]*:(.+)$/im)?.[1]?.trim() ?? null;
     for (const tel of card.matchAll(/^TEL[^:]*:(.+)$/gim)) {
-      const e164 = isMobileLike(tel[1]!.trim(), country);
+      const e164 = isMobileLike(tel[1]!.trim(), country, landline);
       if (e164) { rows.push({ phone: e164, name: fn, vars: {} }); break; }
     }
   }
   return { rows, scanned: rows.length };
 }
 
-function fromTable(table: string[][], country: string | null): ImportResult {
+function fromTable(table: string[][], country: string | null, landline = false): ImportResult {
   const data = table.filter((r) => r.some((c) => c.trim()));
   if (!data.length) return { rows: [], scanned: 0 };
   const width = Math.max(...data.map((r) => r.length));
@@ -77,7 +84,7 @@ function fromTable(table: string[][], country: string | null): ImportResult {
   // Phone column = the one where most cells parse as a phone number.
   const scores = Array.from({ length: width }, (_, i) => sample.filter((r) => r[i] && /\d{6,}/.test(r[i]!.replace(/\D/g, "")) && parsePhoneNumberFromString(r[i]!, (country ?? undefined) as CountryCode | undefined)?.isValid()).length);
   const phoneCol = scores.indexOf(Math.max(...scores));
-  if (scores[phoneCol] === 0) return fromText(table.map((r) => r.join(" , ")).join("\n"), country);
+  if (scores[phoneCol] === 0) return fromText(table.map((r) => r.join(" , ")).join("\n"), country, landline);
   const first = data[0]!;
   const hasHeader = !parsePhoneNumberFromString(first[phoneCol] ?? "", (country ?? undefined) as CountryCode | undefined)?.isValid();
   const headers = hasHeader ? first.map((h, i) => h.trim() || `column_${i + 1}`) : first.map((_, i) => `column_${i + 1}`);
@@ -89,7 +96,7 @@ function fromTable(table: string[][], country: string | null): ImportResult {
   const key = (h: string) => h.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "_").replace(/^_|_$/g, "").slice(0, 30) || "field";
   const rows: ImportRow[] = [];
   for (const r of body) {
-    const e164 = isMobileLike(r[phoneCol] ?? "", country);
+    const e164 = isMobileLike(r[phoneCol] ?? "", country, landline);
     if (!e164) continue;
     const name = nameCol >= 0 ? r[nameCol]?.trim() || null : firstCol >= 0 ? [r[firstCol], lastCol >= 0 ? r[lastCol] : ""].join(" ").trim() || null : null;
     const vars: Record<string, string> = {};

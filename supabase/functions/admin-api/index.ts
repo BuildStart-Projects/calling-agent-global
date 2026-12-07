@@ -51,6 +51,7 @@ const Body = z.discriminatedUnion("action", [
   z.object({ action: z.literal("reset_password"), workspace_id: z.string().uuid(), password: Password }),
   z.object({ action: z.literal("set_landline"), workspace_id: z.string().uuid(), landline: Landline }),
   z.object({ action: z.literal("set_landline_agent"), workspace_id: z.string().uuid(), agent_id: z.string().uuid() }),
+  z.object({ action: z.literal("test_landline_line"), workspace_id: z.string().uuid() }),
   z.object({ action: z.literal("local_account"), workspace_id: z.string().uuid() }),
   z.object({ action: z.literal("adjust_credits"), workspace_id: z.string().uuid(), amount: z.number().refine((v) => v !== 0 && Math.abs(v) <= 100_000), note: z.string().min(3).max(300), expires_days: z.number().int().min(1).max(1825).nullable().optional() }),
   z.object({ action: z.literal("set_workspace_status"), workspace_id: z.string().uuid(), status: z.enum(["active", "suspended"]), note: z.string().max(300).optional() }),
@@ -314,6 +315,24 @@ serveHandler("admin-api", async (req) => {
       await audit("landline.agent", "workspace", ws.id, null, { agent_id: body.agent_id });
       return json(req, { ok: true });
     }
+    case "test_landline_line": {
+      // §7.3: the engine registers the line once and un-registers (or reports the live registration if the line is running).
+      const ws = await localWorkspace(body.workspace_id);
+      const line = must(await db.from("landline_lines").select("id").eq("workspace_id", ws.id).single()) as { id: string };
+      const { engine } = await import("../_shared/engine.ts");
+      let r: { ok: boolean; status: string; error?: string; in_pool?: boolean; elapsed_ms?: number };
+      try { r = await engine.testLandlineLine(line.id); }
+      catch (e) {
+        const code = (e as { code?: string }).code ?? "";
+        throw new HttpError(503, "engine_landline_off", code === "engine_404" ? "The voice engine doesn't have landline switched on yet." : "Couldn't reach the voice engine.");
+      }
+      const patch: Record<string, unknown> = { last_tested_at: new Date().toISOString(), last_error: r.ok ? null : String(r.error ?? "registration failed").slice(0, 300) };
+      if (!r.ok) patch.status = "error";
+      else if (r.in_pool) patch.status = "registered";
+      must(await db.from("landline_lines").update(patch).eq("id", line.id));
+      await audit("landline.test", "workspace", ws.id, null, { ok: r.ok, status: r.status, error: r.error ?? null });
+      return json(req, { ok: r.ok, status: r.status, error: r.error ?? null, in_pool: Boolean(r.in_pool), elapsed_ms: r.elapsed_ms ?? null });
+    }
     case "local_account": {
       const ws = await localWorkspace(body.workspace_id);
       const [cycles, adjustments, line, owner] = await Promise.all([
@@ -353,7 +372,7 @@ serveHandler("admin-api", async (req) => {
   }
   async function engineReloadLandline() {
     // Phase 5: tells the engine to refetch landline configs (no secrets in the call). Best effort until the engine supports it.
-    try { const { engine } = await import("../_shared/engine.ts"); await (engine as any).landlineReload?.(); } catch { /* engine not ready yet */ }
+    try { const { engine } = await import("../_shared/engine.ts"); await engine.landlineReload(); } catch { /* engine without landline (404) or unreachable: the 60 s refresh catches up */ }
   }
 
   async function activate(key: string, version: number) {

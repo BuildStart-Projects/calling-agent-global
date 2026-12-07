@@ -73,4 +73,17 @@ export const engine = {
   },
   recordingUrl: (sid: string, callId: string) => `${base()}/api/v1/sessions/${sid}/calls/${callId}/recording`,
   presignRecording: (sid: string, callId: string) => call<{ url: string; expires_in_seconds?: number }>("GET", `/api/v1/sessions/${sid}/calls/${callId}/recording?presign=1`),
+  // Landline (reports/LOCAL_INTEGRATION.md §7). Routes exist only when the engine runs with LANDLINE_ENABLED=true.
+  /** Outbound landline call on the agent's line. 409 line_busy / line_not_accepting, 400 invalid_phone (only +94). */
+  startLandlineCall: (p: { agent_id: string; phone: string; client_ref?: string; greeting?: string; context?: string; max_call_seconds?: number }) =>
+    call<{ call_id: string; line_id: string }>("POST", "/api/v1/landline/calls", p),
+  /** Asks the engine to refetch landline configs now (carries no secrets). */
+  landlineReload: () => call<{ ok: boolean }>("POST", "/api/v1/landline/reload", {}, 5_000),
+  testLandlineLine: (lineId: string) =>
+    call<{ ok: boolean; status: string; error?: string; in_pool: boolean; elapsed_ms: number }>("POST", `/api/v1/landline/lines/${lineId}/test`, {}, 45_000),
+  landlineStatus: () => call<{ enabled: boolean; lines: unknown[]; calls: unknown[]; calls_in_use: number }>("GET", "/api/v1/landline/status"),
+  hangupLandlineCall: (callId: string) => call("DELETE", `/api/v1/landline/calls/${callId}`),
+  landlineRecordingUrl: (agentId: string, callId: string) => `${base()}/api/v1/landline/calls/${callId}/recording?agent_id=${agentId}`,
+  presignLandlineRecording: (agentId: string, callId: string) =>
+    call<{ url: string; expires_in_seconds?: number }>("GET", `/api/v1/landline/calls/${callId}/recording?agent_id=${agentId}&presign=1`),
 };

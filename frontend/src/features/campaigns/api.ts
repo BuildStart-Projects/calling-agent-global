@@ -12,6 +12,7 @@ export type Script = { purpose?: string; key_points?: string[]; offer?: string |
 export type Campaign = {
   id: string; agent_id: string; name: string; goal_type: string; script: Script; opening_line: string | null; status: "draft" | "scheduled" | "running" | "paused" | "completed" | "cancelled";
   pause_reason: string | null; schedule: Schedule; source_summary: Record<string, number>; launched_at: string | null; completed_at: string | null; created_at: string;
+  channel?: "whatsapp" | "landline";
 };
 export type Stats = { campaign_id: string; total: number; called: number; answered: number; converted: number; remaining: number; calling: number; unanswered: number; opted_out: number; failed: number };
 export type Target = { id: string; phone_e164: string; name: string | null; status: string; attempts: number; outcome: string | null; outcome_summary: string | null; callback_at: string | null; last_attempt_at: string | null; last_call_id: string | null };
