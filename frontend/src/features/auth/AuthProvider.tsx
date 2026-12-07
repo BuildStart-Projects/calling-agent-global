@@ -133,7 +133,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       role: meQuery.data?.role ?? null,
       emailVerified: Boolean(session?.user?.email_confirmed_at),
       signOut: async () => {
-        await supabase.auth.signOut();
+        // "local": sign out this browser only. The default ("global") ends the account's sessions on every device,
+        // so someone else signed in to the same account suddenly gets "Your session has expired".
+        await supabase.auth.signOut({ scope: "local" });
         qc.clear();
       },
       refresh: () => qc.invalidateQueries({ queryKey: ["me"] }),
