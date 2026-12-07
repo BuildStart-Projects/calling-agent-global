@@ -311,6 +311,7 @@ serveHandler("admin-api", async (req) => {
       const ag = must(await db.from("agents").select("id,workspace_id").eq("id", body.agent_id).single()) as { workspace_id: string };
       if (ag.workspace_id !== ws.id) throw new HttpError(400, "invalid", "That agent belongs to another account.");
       must(await db.from("landline_lines").update({ agent_id: body.agent_id, updated_at: new Date().toISOString() }).eq("workspace_id", ws.id));
+      await compileAgent(db, body.agent_id, { pushEngine: true }).catch(() => null); // the engine needs its config even without WhatsApp
       await engineReloadLandline();
       await audit("landline.agent", "workspace", ws.id, null, { agent_id: body.agent_id });
       return json(req, { ok: true });

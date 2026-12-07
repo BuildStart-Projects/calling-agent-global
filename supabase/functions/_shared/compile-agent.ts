@@ -21,7 +21,11 @@ export async function compileAgent(db: SupabaseClient, agentId: string, opts: { 
 
   let engineSynced = false;
   let engineError: string | null = null;
-  const shouldPush = opts.pushEngine ?? Boolean(ctx.agent.engine_session_id);
+  // Agents that answer a landline need their engine config even without a WhatsApp session.
+  const landlineAgent = !ctx.agent.engine_session_id && opts.pushEngine === undefined
+    ? Boolean((await db.from("landline_lines").select("id", { count: "exact", head: true }).eq("agent_id", agentId).eq("enabled", true)).count)
+    : false;
+  const shouldPush = opts.pushEngine ?? (Boolean(ctx.agent.engine_session_id) || landlineAgent);
   if (shouldPush && Deno.env.get("ENGINE_BASE_URL")) {
     try {
       await engine.putAgentConfig(agentId, engineConfig(ctx, calling.prompt));

@@ -11,7 +11,10 @@ const log = (fields: Record<string, unknown>) => console.log(JSON.stringify({ wh
 /** Re-pushes the engine config of every agent with a WhatsApp session (voice on/off and the per-call cap follow the minutes). */
 async function pushAgents(db: SupabaseClient, workspaceId: string) {
   const { data: agents } = await db.from("agents").select("id").eq("workspace_id", workspaceId).not("engine_session_id", "is", null);
-  for (const a of agents ?? []) await compileAgent(db, a.id, { pushEngine: true }).catch((e) => log({ agent: a.id, push_error: String(e) }));
+  const ids = new Set((agents ?? []).map((a) => a.id as string));
+  const landlineAgent = await landlineAgentId(db, workspaceId); // may have no WhatsApp session
+  if (landlineAgent) ids.add(landlineAgent);
+  for (const a of [...ids].map((id) => ({ id }))) await compileAgent(db, a.id, { pushEngine: true }).catch((e) => log({ agent: a.id, push_error: String(e) }));
   await reloadLandline(db, workspaceId); // the landline's accepting flag and per-call cap follow the same minutes
 }
 
@@ -41,8 +44,10 @@ export async function pauseForCycleEnd(db: SupabaseClient, workspaceId: string) 
 export async function resumeLocal(db: SupabaseClient, workspaceId: string) {
   const s = await localState(db, workspaceId);
   if (!s.active) return;
+  const landlineAgent = await landlineAgentId(db, workspaceId);
   const { data: back } = await db.from("agents").update({ status: "live", pause_reason: null })
-    .eq("workspace_id", workspaceId).eq("status", "paused").eq("pause_reason", "cycle_ended").eq("wa_status", "connected").select("id");
+    .eq("workspace_id", workspaceId).eq("status", "paused").eq("pause_reason", "cycle_ended")
+    .or(landlineAgent ? `wa_status.eq.connected,id.eq.${landlineAgent}` : "wa_status.eq.connected").select("id");
   const reasons = s.calling_blocked ? ["cycle_ended"] : ["cycle_ended", "minutes_exhausted"];
   await db.from("campaigns").update({ status: "running", pause_reason: null }).eq("workspace_id", workspaceId).eq("status", "paused").in("pause_reason", reasons);
   await pushAgents(db, workspaceId);
@@ -67,6 +72,11 @@ export async function syncLocalCalling(db: SupabaseClient, workspaceId: string, 
   }
   // Only re-push the engine when the cap actually matters (near the end) or calling is now off.
   if (s.calling_blocked || remaining < planMaxSeconds) await pushAgents(db, workspaceId);
+}
+
+async function landlineAgentId(db: SupabaseClient, workspaceId: string): Promise<string | null> {
+  const { data } = await db.from("landline_lines").select("agent_id").eq("workspace_id", workspaceId).eq("enabled", true).maybeSingle();
+  return (data?.agent_id as string | null) ?? null;
 }
 
 /** Days-left reminders before the renewal day (3 days, 1 day), once each per cycle. */

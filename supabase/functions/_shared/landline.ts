@@ -18,6 +18,12 @@ export async function landlineFor(db: SupabaseClient, workspaceId: string): Prom
   return { line: line as LandlineLine };
 }
 
+/** True when this agent answers the workspace's landline and the account may use landline now (it can go live without WhatsApp). */
+export async function isLandlineAgent(db: SupabaseClient, workspaceId: string, agentId: string): Promise<boolean> {
+  const { line } = await landlineFor(db, workspaceId);
+  return Boolean(line && line.agent_id === agentId);
+}
+
 /** Best effort: tells the engine to refetch landline configs (minutes, cycle or agent changed). No-op without a line. */
 export async function reloadLandline(db: SupabaseClient, workspaceId?: string): Promise<void> {
   try {

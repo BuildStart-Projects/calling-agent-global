@@ -3,14 +3,14 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, CalendarClock, Clock, Phone, PhoneCall, Users } from "lucide-react";
+import { AlertTriangle, CalendarClock, Clock, Loader2, Phone, PhoneCall, Users } from "lucide-react";
 import { toast } from "sonner";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Button } from "@/components/ui/button";
 import { useAuth, type LocalUsage } from "@/features/auth/AuthProvider";
-import { supabase } from "@/lib/supabase";
+import { callFunction, supabase } from "@/lib/supabase";
 import { cn } from "@/lib/utils";
 import { minutes, renewDay } from "./format";
 
@@ -108,9 +108,9 @@ export function LandlineCard() {
     queryFn: async () => {
       const [l, a] = await Promise.all([
         supabase.from("my_landline").select("*").eq("workspace_id", workspace!.id).maybeSingle(),
-        supabase.from("agents").select("id,name").eq("workspace_id", workspace!.id).order("created_at"),
+        supabase.from("agents").select("id,name,status").eq("workspace_id", workspace!.id).order("created_at"),
       ]);
-      return { line: l.data as MyLandline | null, agents: (a.data ?? []) as Array<{ id: string; name: string }> };
+      return { line: l.data as MyLandline | null, agents: (a.data ?? []) as Array<{ id: string; name: string; status: string }> };
     },
   });
   if (!local?.landline || !data?.line) return null;
@@ -123,6 +123,18 @@ export function LandlineCard() {
     if (error) return toast.error("Couldn't change the agent. Please try again.");
     toast.success("Landline agent updated");
     qc.invalidateQueries({ queryKey: ["my-landline"] });
+  };
+  // The landline's agent can go live without WhatsApp (it answers the landline).
+  const lineAgent = agents.find((a) => a.id === line.agent_id);
+  const goLive = async () => {
+    if (!lineAgent) return;
+    setSaving(true);
+    try {
+      await callFunction("agent-control", { agent_id: lineAgent.id, action: lineAgent.status === "paused" ? "resume" : "go_live" });
+      toast.success(`${lineAgent.name} is live on your landline`);
+      qc.invalidateQueries({ queryKey: ["my-landline"] });
+      qc.invalidateQueries({ queryKey: ["agents"] });
+    } catch (e) { toast.error((e as Error).message); } finally { setSaving(false); }
   };
   return (
     <div className="surface p-5">
@@ -138,8 +150,16 @@ export function LandlineCard() {
             <SelectTrigger className="h-8"><SelectValue placeholder="Choose agent" /></SelectTrigger>
             <SelectContent>{agents.map((a) => <SelectItem key={a.id} value={a.id}>{a.name}</SelectItem>)}</SelectContent>
           </Select>
-        ) : <span>{agents.find((a) => a.id === line.agent_id)?.name ?? "No agent yet"}</span>}
+        ) : <span>{lineAgent?.name ?? "No agent yet"}</span>}
       </div>
+      {lineAgent && lineAgent.status !== "live" && (role === "owner" || role === "admin") && (
+        lineAgent.status === "draft"
+          ? <p className="mt-3 text-xs text-muted-foreground">Finish setting up {lineAgent.name}, then put it live to answer the landline.</p>
+          : <div className="mt-3 flex items-center gap-3">
+              <Button size="sm" onClick={goLive} disabled={saving}>{saving && <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />}Go live on landline</Button>
+              <span className="text-xs text-muted-foreground">{lineAgent.name} is {lineAgent.status === "paused" ? "paused" : "not live yet"}, so landline calls just ring.</span>
+            </div>
+      )}
     </div>
   );
 }
