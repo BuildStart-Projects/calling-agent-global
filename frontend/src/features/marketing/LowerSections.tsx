@@ -10,6 +10,9 @@ import { PostCard } from "@/features/blog/PostCard";
 import { useBlogPosts } from "@/features/blog/posts";
 import { cn } from "@/lib/utils";
 import { btn } from "./styles";
+import { useChristmasOffers } from "./useChristmas";
+import { OFFER_ENDS_LABEL, REGULAR_FROM_LABEL } from "@/config/christmas";
+import { formatMoney } from "@/lib/format";
 import { Reveal } from "./ui";
 
 /** Renders nothing until real testimonials/logos are added to src/config/socialProof.ts. */
@@ -64,6 +67,14 @@ export function BlogTeaser() {
 export function Faq() {
   const [open, setOpen] = useState<number | null>(null);
   const base = useId();
+  const xmas = useChristmasOffers();
+  const offers = Object.values(xmas.byKey);
+  // While the Christmas offer runs, its terms are the first question (not in the FAQPage JSON-LD).
+  const items = offers.length ? [{
+    q: "How does the Christmas offer work?",
+    a: `Subscribe by ${OFFER_ENDS_LABEL} and you pay ${offers.map((o) => `${formatMoney(o.price, o.currency)} a month for ${o.name} (regular price ${formatMoney(o.regular, o.currency)} from ${REGULAR_FROM_LABEL}, ${o.percent}% less)`).join(" or ")}. ` +
+      "You keep the Christmas price for as long as your subscription stays active. The Free plan is unchanged, and you can cancel anytime.",
+  }, ...FAQ] : FAQ;
   return (
     <section id="faq" aria-labelledby="faq-title" className="border-t border-neutral-200 bg-neutral-50/60">
       <div className="mx-auto grid max-w-[1200px] grid-cols-1 gap-10 px-5 py-20 sm:px-8 lg:grid-cols-[minmax(0,4fr)_minmax(0,8fr)] lg:gap-16 lg:py-28">
@@ -76,7 +87,7 @@ export function Faq() {
           </p>
         </Reveal>
         <Reveal from="right" delay={100} className="divide-y divide-neutral-200 border-y border-neutral-200">
-          {FAQ.map((f, i) => {
+          {items.map((f, i) => {
             const isOpen = open === i;
             const btnId = `${base}-q${i}`;
             const panelId = `${base}-a${i}`;

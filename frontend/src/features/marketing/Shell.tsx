@@ -6,6 +6,7 @@ import { COMPANY } from "@/config/company";
 import { cn } from "@/lib/utils";
 import { SectionLink } from "./ui";
 import { btn } from "./styles";
+import { ChristmasBar } from "./Christmas";
 
 type NavItem = { label: string; hash?: string; to?: string };
 const NAV: NavItem[] = [
@@ -158,6 +159,7 @@ export function MarketingShell({ children }: { children: ReactNode }) {
       <a href="#main" className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-3 focus:z-[60] focus:rounded-m-sm focus:bg-white focus:px-3 focus:py-2 focus:text-sm focus:shadow-mock">
         Skip to content
       </a>
+      <ChristmasBar />
       <SiteNav />
       <main id="main">{children}</main>
       <SiteFooter />

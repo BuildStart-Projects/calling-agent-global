@@ -11,6 +11,8 @@ import { MarketingPricing } from "@/features/marketing/MarketingPricing";
 import { BlogTeaser, Faq, FinalCta, SocialProof } from "@/features/marketing/LowerSections";
 import { siteOrigin, usePageMeta } from "@/features/marketing/usePageMeta";
 import { usePageReady } from "@/features/marketing/pageReady";
+import { ChristmasFinalCta } from "@/features/marketing/Christmas";
+import { useChristmas } from "@/features/marketing/useChristmas";
 
 export default function LandingPage() {
   usePageMeta({
@@ -23,6 +25,7 @@ export default function LandingPage() {
   });
 
   usePageReady();
+  const christmas = useChristmas();
 
   return (
     <MarketingShell>
@@ -37,7 +40,7 @@ export default function LandingPage() {
       <MarketingPricing />
       <BlogTeaser />
       <Faq />
-      <FinalCta />
+      {christmas ? <ChristmasFinalCta /> : <FinalCta />}
     </MarketingShell>
   );
 }

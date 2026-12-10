@@ -1,15 +1,15 @@
 // Small building blocks for marketing pages: section anchors and fade-in on scroll.
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { cn } from "@/lib/utils";
 
 
 
 /** Link to a landing-page section that works from any page (plain hash on "/", router link elsewhere). */
-export function SectionLink({ hash, className, children, onClick, ...rest }: { hash: string; className?: string; children: ReactNode; onClick?: () => void } & Record<`data-${string}`, string>) {
+export function SectionLink({ hash, className, style, children, onClick, ...rest }: { hash: string; className?: string; style?: CSSProperties; children: ReactNode; onClick?: () => void } & Record<`data-${string}`, string>) {
   const { pathname } = useLocation();
-  if (pathname === "/") return <a href={`#${hash}`} className={className} onClick={onClick} {...rest}>{children}</a>;
-  return <Link to={`/#${hash}`} className={className} onClick={onClick} {...rest}>{children}</Link>;
+  if (pathname === "/") return <a href={`#${hash}`} className={className} style={style} onClick={onClick} {...rest}>{children}</a>;
+  return <Link to={`/#${hash}`} className={className} style={style} onClick={onClick} {...rest}>{children}</Link>;
 }
 
 /** Fades content in once when it scrolls into view (CSS transition; reduced motion makes it instant). */
