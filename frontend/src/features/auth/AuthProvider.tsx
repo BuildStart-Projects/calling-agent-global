@@ -18,6 +18,8 @@ export type Workspace = {
   plan_period_end?: string | null;
   stripe_customer_id?: string | null;
   market?: "global" | "local";
+  /** Where "customer wants a person" WhatsApp alerts go (Calls page → Owner's contact no.). */
+  owner_phone_e164?: string | null;
 };
 
 /** Local package usage (reports/LOCAL_INTEGRATION.md §8). Only for market = 'local'. */

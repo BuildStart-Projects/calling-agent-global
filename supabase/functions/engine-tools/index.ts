@@ -7,7 +7,7 @@ import { runRuntimeTool } from "../_shared/runtime-tools.ts";
 serveHandler("engine-tools", async (req, { requestId }) => {
   const raw = await req.text();
   if (!(await verifyEngine(Deno.env.get("ENGINE_WEBHOOK_SECRET") ?? "", req.headers.get("x-engine-signature"), raw))) throw new HttpError(401, "bad_signature", "Invalid signature.");
-  const env = JSON.parse(raw) as { event: string; business_id: string; data: { name: string; args?: Record<string, unknown>; caller_number?: string; peer_jid?: string; call_id: string; client_ref?: string } };
+  const env = JSON.parse(raw) as { event: string; business_id: string; data: { name: string; args?: Record<string, unknown>; caller_number?: string; peer_jid?: string; call_id: string; client_ref?: string; channel?: string } };
   if (env.event !== "tool.invoke") return json(req, { error: "unsupported event" });
   const db = serviceClient();
   const { data: agent } = await db.from("agents").select("*").eq("id", env.business_id).maybeSingle();
@@ -21,7 +21,7 @@ serveHandler("engine-tools", async (req, { requestId }) => {
     contact = data ?? (await db.from("contacts").insert({ workspace_id: agent.workspace_id, phone_e164: phone, source: "inbound" }).select("id,phone_e164,name,wa_jid").single()).data;
   }
   const started = performance.now();
-  const result = await runRuntimeTool(env.data.name, env.data.args ?? {}, { db, agent, workspaceId: agent.workspace_id, contact, channel: "call", clientRef: env.data.client_ref ?? null });
+  const result = await runRuntimeTool(env.data.name, env.data.args ?? {}, { db, agent, workspaceId: agent.workspace_id, contact, channel: "call", callLine: env.data.channel === "landline" ? "landline" : "whatsapp", callId: env.data.call_id ?? null, clientRef: env.data.client_ref ?? null });
   log("engine-tools", requestId, { tool: env.data.name, ms: Math.round(performance.now() - started) });
   return json(req, { result });
 });

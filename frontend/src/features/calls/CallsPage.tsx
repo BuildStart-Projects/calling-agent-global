@@ -9,18 +9,22 @@ import { EmptyState } from "@/components/common/EmptyState";
 import { supabase } from "@/lib/supabase";
 import { useAuth } from "@/features/auth/AuthProvider";
 import { cn } from "@/lib/utils";
+import { OwnerContactButton } from "./OwnerContact";
+import { CallbackForCall, ScheduledCallbacks } from "./ScheduledCallbacks";
 
 type Call = {
   id: string; direction: "inbound" | "outbound" | "auto-callback"; caller_number: string | null; started_at: string | null; duration_seconds: number;
   outcome: string; summary: string | null; transcript: Array<{ role: string; text: string }>; flags: Array<{ claim: string; reason: string }>;
   recording_key: string | null; recording_expired_at?: string | null; contact: { name: string | null } | null; created_at: string;
   channel?: "whatsapp" | "landline";
+  engine_call_id?: string; scheduled_call_id?: string | null;
 };
 const OUTCOME: Record<string, { label: string; cls: string }> = {
   answered: { label: "Answered", cls: "bg-success/10 text-success" }, lead: { label: "Lead", cls: "bg-info/10 text-info" },
   booked: { label: "Booked", cls: "bg-success/10 text-success" }, ordered: { label: "Ordered", cls: "bg-success/10 text-success" },
   handoff: { label: "Wants a person", cls: "bg-warning/10 text-warning" }, missed: { label: "Missed", cls: "bg-destructive/10 text-destructive" },
-  unanswered: { label: "No answer", cls: "bg-muted text-muted-foreground" }, agent_disabled: { label: "Rang your phone", cls: "bg-muted text-muted-foreground" },
+  unanswered: { label: "No answer", cls: "bg-muted text-muted-foreground" },
+  callback_scheduled: { label: "Asked to call later", cls: "bg-info/10 text-info" }, agent_disabled: { label: "Rang your phone", cls: "bg-muted text-muted-foreground" },
 };
 const FILTERS = [["all", "All"], ["inbound", "Inbound"], ["outbound", "Outbound"], ["auto-callback", "Callbacks"]] as const;
 
@@ -49,8 +53,9 @@ export default function CallsPage() {
 
   return (
     <>
-      <PageHeader title="Calls" description="Every call your agent handled — summary, recording and transcript." />
+      <PageHeader title="Calls" description="Every call your agent handled — summary, recording and transcript." actions={<OwnerContactButton />} />
       <PageBody className="space-y-4">
+        <ScheduledCallbacks />
         <div className="flex flex-wrap gap-1.5">
           {FILTERS.map(([k, l]) => <button key={k} onClick={() => setFilter(k)} className={cn("rounded-full px-3 py-1.5 text-sm", filter === k ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground hover:text-foreground")}>{l}</button>)}
           {hasLandline && <span className="mx-1 w-px self-stretch bg-border" aria-hidden />}
@@ -71,6 +76,7 @@ export default function CallsPage() {
                     <span className="flex items-center gap-2">
                       <span className="truncate font-medium">{c.contact?.name ?? c.caller_number ?? "Unknown"}</span>
                       {c.channel === "landline" && <span className="rounded-full bg-info/10 px-2 py-0.5 text-[11px] font-medium text-info">Landline</span>}
+                      {c.scheduled_call_id && <span className="rounded-full bg-muted px-2 py-0.5 text-[11px] font-medium text-muted-foreground">Scheduled callback</span>}
                       {c.flags?.length > 0 && <AlertTriangle className="h-3.5 w-3.5 text-warning" aria-label="Needs review" />}
                     </span>
                     <span className="block truncate text-sm text-muted-foreground">{c.summary ?? (c.duration_seconds ? "Summary on the way…" : "")}</span>
@@ -109,9 +115,10 @@ function CallDetail({ call }: { call: Call }) {
     <>
       <SheetHeader>
         <SheetTitle>{call.contact?.name ?? call.caller_number ?? "Call"}</SheetTitle>
-        <p className="text-sm text-muted-foreground">{call.started_at ? format(new Date(call.started_at), "PPp") : ""} · {call.direction}{call.channel === "landline" ? " · landline" : ""}</p>
+        <p className="text-sm text-muted-foreground">{call.started_at ? format(new Date(call.started_at), "PPp") : ""} · {call.scheduled_call_id ? "scheduled callback" : call.direction}{call.channel === "landline" ? " · landline" : ""}</p>
       </SheetHeader>
       <div className="mt-6 space-y-5">
+        {call.engine_call_id && call.outcome === "callback_scheduled" && <CallbackForCall engineCallId={call.engine_call_id} />}
         {call.summary && <div className="rounded-xl border bg-accent/50 p-4 text-sm"><p className="mb-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Summary</p>{call.summary}</div>}
         {call.flags?.length > 0 && (
           <div className="rounded-xl border border-warning/30 bg-warning/10 p-4 text-sm">

@@ -10,6 +10,7 @@ import { syncLocalCalling } from "../_shared/local-usage.ts";
 import { aiGenerate, parseJsonObject, MODELS } from "../_shared/llm.ts";
 import { render, template } from "../_shared/templating.ts";
 import { handoff, notify } from "../_shared/runtime-tools.ts";
+import { applyCallbackResult } from "../_shared/callback-results.ts";
 import { loadCompileContext, knowledgeBlocks } from "../_shared/compiler.ts";
 
 type Env = { event_id: string; event: string; occurred_at: string; session_id: string; business_id: string; data: Record<string, any> };
@@ -200,14 +201,15 @@ async function onCallEnded(db: Db, agent: Record<string, any>, env: Env) {
   const d = env.data;
   const phone = normalizeNumber(d.caller_number) ?? phoneFromJid(d.peer_jid);
   const contact = await upsertContact(db, agent, phone, d.peer_jid ?? null, null);
-  await db.from("calls").upsert({
+  const { data: ended } = await db.from("calls").upsert({
     agent_id: agent.id, workspace_id: agent.workspace_id, engine_call_id: d.call_id, contact_id: contact?.id ?? null,
     direction: d.direction === "auto-callback" ? "auto-callback" : "outbound", caller_number: phone ?? d.caller_number,
     started_at: d.started_at ? new Date(d.started_at).toISOString() : null, ended_at: d.ended_at ? new Date(d.ended_at).toISOString() : null,
     outcome: "unanswered", summary: d.channel === "landline" ? LANDLINE_ENDED[String(d.end_reason)] ?? `Not connected (${d.end_reason ?? "unanswered"}).` : `No answer (${d.end_reason ?? "unanswered"}).`,
     campaign_target_id: d.client_ref ?? null,
     channel: d.channel === "landline" ? "landline" : "whatsapp",
-  }, { onConflict: "engine_call_id" });
+  }, { onConflict: "engine_call_id" }).select("id").maybeSingle();
+  await applyCallbackResult(db, agent, d.call_id, false, ended?.id ?? null, d.end_reason);
   if (d.client_ref) await onCampaignCall(db, agent, d.client_ref, /busy|reject|declin/i.test(String(d.end_reason ?? "")) ? "busy" : /fail|error|invalid|not_on_whatsapp/i.test(String(d.end_reason ?? "")) ? "failed" : "no_answer", d.call_id);
 }
 
@@ -224,22 +226,25 @@ async function onCallCompleted(db: Db, agent: Record<string, any>, env: Env) {
   const direction = ["inbound", "outbound", "auto-callback"].includes(d.direction) ? d.direction : "inbound";
   const tools = (d.tool_invocations ?? []) as Array<{ name: string; result?: any }>;
   const handoffByTool = tools.some((t) => t.name === "handoff_to_human");
+  // schedule_callback, or record_campaign_outcome "callback_requested", saved a callback.
+  const callbackByTool = tools.some((t) => Boolean(t.result?.scheduled_call_id));
   const { data: call } = await db.from("calls").upsert({
     agent_id: agent.id, workspace_id: agent.workspace_id, engine_call_id: d.call_id, contact_id: contact?.id ?? null,
     direction, caller_number: phone ?? d.caller_number, started_at: iso(d.started_at), connected_at: iso(d.connected_at), ended_at: iso(d.ended_at),
     duration_seconds: Number(d.duration_seconds ?? 0), transcript: d.transcripts ?? [], tool_invocations: tools,
-    outcome: handoffByTool ? "handoff" : tools.some((t) => t.name === "capture_lead") ? "lead" : "answered",
+    outcome: callbackByTool ? "callback_scheduled" : handoffByTool ? "handoff" : tools.some((t) => t.name === "capture_lead") ? "lead" : "answered",
     campaign_target_id: d.client_ref ?? null,
     channel: d.channel === "landline" ? "landline" : "whatsapp",
   }, { onConflict: "engine_call_id" }).select("id").single();
 
+  await applyCallbackResult(db, agent, d.call_id, Number(d.duration_seconds ?? 0) > 0, call?.id ?? null, d.end_reason);
   if (d.client_ref) await onCampaignCall(db, agent, d.client_ref, Number(d.duration_seconds ?? 0) > 0 ? "answered" : "no_answer", d.call_id);
   await chargeUsage(db, { workspaceId: agent.workspace_id, agentId: agent.id, agentKind: "calling", meter: d.client_ref ? "campaign_call_minutes" : "call_minutes", seconds: Number(d.duration_seconds ?? 0), refType: "call", refId: d.call_id });
   await recordLocalCall(db, agent, d.call_id, d.channel === "landline" ? "landline" : "whatsapp", Number(d.duration_seconds ?? 0));
   await notify(db, agent.workspace_id, "call", `Call ${direction === "inbound" ? "from" : "to"} ${contact?.name ?? phone ?? "a customer"}`, `${Math.max(1, Math.round(Number(d.duration_seconds ?? 0) / 60))} min · summary on the way`, "/app/calls");
 
   // Summary, claims audit and handoff fallback run after we ack the engine.
-  background(summarizeCall(db, agent, contact, call?.id ?? null, d, handoffByTool));
+  background(summarizeCall(db, agent, contact, call?.id ?? null, d, handoffByTool, callbackByTool));
 }
 
 /** Local packages only: counts the call's seconds (WhatsApp + landline pool) and syncs calling/campaigns. No-op for global. */
@@ -253,7 +258,7 @@ async function recordLocalCall(db: Db, agent: Record<string, any>, callId: strin
   await syncLocalCalling(db, agent.workspace_id, st as LocalState, Number((plan?.limits as Record<string, number> | null)?.max_call_seconds ?? 900));
 }
 
-async function summarizeCall(db: Db, agent: Record<string, any>, contact: any, callRowId: string | null, d: Record<string, any>, handoffByTool: boolean) {
+async function summarizeCall(db: Db, agent: Record<string, any>, contact: any, callRowId: string | null, d: Record<string, any>, handoffByTool: boolean, callbackByTool = false) {
   const transcript = (d.transcripts ?? []) as Array<{ role: string; text: string }>;
   if (transcript.length < 2 || !callRowId) return;
   const ctx = await loadCompileContext(db, agent.id);
@@ -272,12 +277,15 @@ async function summarizeCall(db: Db, agent: Record<string, any>, contact: any, c
   const flags = Array.isArray(s.unsupported_claims) ? s.unsupported_claims.slice(0, 10) : [];
   await db.from("calls").update({
     summary: String(s.summary ?? "").slice(0, 1200), flags,
-    outcome: handoffByTool || s.handoff_requested ? "handoff" : ["booked", "ordered", "lead", "answered", "handoff"].includes(s.outcome) ? s.outcome : "answered",
+    outcome: callbackByTool ? "callback_scheduled" : handoffByTool || s.handoff_requested ? "handoff" : ["booked", "ordered", "lead", "answered", "handoff"].includes(s.outcome) ? s.outcome : "answered",
   }).eq("id", callRowId);
   if (s.customer_name && contact && !contact.name) await db.from("contacts").update({ name: String(s.customer_name).slice(0, 80) }).eq("id", contact.id);
 
-  const rctx = { db, agent, workspaceId: agent.workspace_id, contact, channel: "call" as const };
-  if (s.handoff_requested && !handoffByTool) await handoff({ reason: s.handoff_reason ?? "Asked for a person on the call", summary: s.summary }, rctx);
+  const rctx = {
+    db, agent, workspaceId: agent.workspace_id, contact, channel: "call" as const,
+    callLine: d.channel === "landline" ? "landline" as const : "whatsapp" as const, clientRef: (d.client_ref as string | undefined) ?? null,
+  };
+  if (s.handoff_requested && !handoffByTool) await handoff({ reason: s.handoff_reason ?? "Asked for a person on the call", summary: s.summary, customer_name: s.customer_name }, rctx);
   if (s.do_not_contact && contact?.phone_e164) {
     await db.from("contacts").update({ do_not_contact: true, dnc_reason: "requested_on_call", dnc_at: new Date().toISOString() }).eq("id", contact.id);
     await db.from("dnc_list").upsert({ workspace_id: agent.workspace_id, phone_e164: contact.phone_e164, reason: "requested_on_call" });

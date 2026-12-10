@@ -20,10 +20,12 @@ export function Logo({ variant = "wordmark", tone = "auto", className, tight = f
   if (tone === "dark") {
     return <img src={src("dark")} alt="BuildStart" className={cn("h-7 w-auto", className)} draggable={false} />;
   }
+  // The caller's className (size, and visibility such as "hidden lg:block") goes on the wrapper only. Putting it on
+  // both images let "lg:block" override the theme's "hidden", so light mode showed both wordmarks on wide screens.
   return (
-    <>
-      <img src={src("light")} alt="BuildStart" className={cn("h-7 w-auto dark:hidden", className)} draggable={false} />
-      <img src={src("dark")} alt="BuildStart" className={cn("hidden h-7 w-auto dark:block", className)} draggable={false} />
-    </>
+    <span className={cn("inline-flex h-7", className)}>
+      <img src={src("light")} alt="BuildStart" className="h-full w-auto dark:hidden" draggable={false} />
+      <img src={src("dark")} alt="" aria-hidden className="hidden h-full w-auto dark:block" draggable={false} />
+    </span>
   );
 }
