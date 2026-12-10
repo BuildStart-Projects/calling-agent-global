@@ -5,7 +5,7 @@ import { SETUP_TIME } from "@/config/marketing";
 import { cn } from "@/lib/utils";
 import { HeroPhone } from "./HeroPhone";
 import { btn } from "./styles";
-import { CountdownText, Snowfall } from "./Christmas";
+import { CountdownText, HeroSnow, SnowCap } from "./Christmas";
 import { XMAS_RED, useChristmas, useChristmasOffers } from "./useChristmas";
 import { SectionLink } from "./ui";
 
@@ -18,7 +18,7 @@ export function Hero() {
     <section aria-labelledby="hero-title" className="relative overflow-hidden">
       {xmas && <>
         <div aria-hidden className="pointer-events-none absolute inset-x-0 top-0 h-[520px] bg-[linear-gradient(180deg,rgba(192,38,45,0.07),rgba(192,38,45,0))]" />
-        <Snowfall className="[&>span]:bg-[#d3deea] [&>span]:shadow-none" />
+        <HeroSnow layer="back" />
       </>}
       {/* Dotted backdrop that fades out toward the edges, plus a soft brand wash behind the phone. */}
       <div aria-hidden className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle,#d4d4d4_1px,transparent_1.2px)] [background-size:22px_22px] [mask-image:radial-gradient(ellipse_70%_60%_at_60%_40%,#000_30%,transparent_75%)]" />
@@ -78,7 +78,7 @@ export function Hero() {
         </div>
 
         <div className="intro relative mx-auto animate-intro-pop" style={d(200)}>
-          <HeroPhone />
+          <HeroPhone festive={xmas} />
           <FloatCard pos="-left-[150px] top-[300px]" float="animate-float-a" delay={700}>
             <p className="flex items-center gap-2 text-[12.5px] font-medium text-neutral-950"><Megaphone className="h-3.5 w-3.5 text-primary" aria-hidden />Win-back campaign</p>
             <p className="mt-1 text-[12px] text-neutral-500"><span className="tabular text-neutral-900">64</span> of 100 called · 18 booked</p>
@@ -94,15 +94,17 @@ export function Hero() {
           </FloatCard>
         </div>
       </div>
+      {xmas && <HeroSnow layer="front" />}
     </section>
   );
 }
 
 /** Small product card floating beside the phone (wide screens only). */
 function FloatCard({ pos, float, delay, children }: { pos: string; float: string; delay: number; children: ReactNode }) {
+  const xmas = useChristmas();
   return (
     <div className={cn("intro absolute z-10 hidden animate-intro-pop xl:block", pos)} style={{ animationDelay: `${delay}ms` }}>
-      <div className={cn("rounded-m-md border border-neutral-200 bg-white/95 px-3.5 py-3 shadow-mock backdrop-blur", float)}>{children}</div>
+      <div className={cn("relative rounded-m-md border border-neutral-200 bg-white/95 px-3.5 py-3 shadow-mock backdrop-blur", float)}>{xmas && <SnowCap />}{children}</div>
     </div>
   );
 }

@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { BatteryFull, CalendarCheck, Check, CheckCheck, Lock, Mic, Phone, PhoneOff, Signal, Video, Volume2, Wifi } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useInView, useReducedMotion } from "./hooks";
+import { SantaHat } from "./Christmas";
 
 type Mode = "calls" | "messages";
 
@@ -29,7 +30,7 @@ function usePageVisible() {
   return visible;
 }
 
-export function HeroPhone() {
+export function HeroPhone({ festive = false }: { festive?: boolean }) {
   const [mode, setMode] = useState<Mode>("calls");
   const ref = useRef<HTMLDivElement>(null);
   const inView = useInView(ref);
@@ -48,7 +49,7 @@ export function HeroPhone() {
 
   return (
     <div ref={ref} className="flex flex-col items-center">
-      <div role="tablist" aria-label="Show the agent handling" className="mb-5 inline-flex rounded-m-sm border border-neutral-200 bg-neutral-50 p-1 text-sm">
+      <div role="tablist" aria-label="Show the agent handling" className={cn(festive ? "mb-14" : "mb-5", "relative z-20 inline-flex rounded-m-sm border border-neutral-200 bg-neutral-50 p-1 text-sm")}>
         {tabs.map((t) => (
           <button
             key={t.id}
@@ -70,7 +71,8 @@ export function HeroPhone() {
         ))}
       </div>
 
-      <div className="rounded-[46px] bg-neutral-900 p-[9px] shadow-mock">
+      <div className="relative rounded-[46px] bg-neutral-900 p-[9px] shadow-mock">
+        {festive && <SantaHat className="-left-[46px] -top-[52px] w-[160px] -rotate-[24deg] sm:-left-[50px] sm:-top-[60px] sm:w-[180px]" />}
         <div
           id="hero-phone-panel"
           role="tabpanel"

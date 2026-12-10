@@ -92,6 +92,10 @@ export default {
         // Christmas landing page (src/features/marketing/Christmas.tsx).
         snow: { "0%": { transform: "translate3d(0,-10px,0)" }, "100%": { transform: "translate3d(var(--drift,0px),110vh,0)" } },
         twinkle: { "0%,100%": { opacity: "0.25" }, "50%": { opacity: "1" } },
+        "hero-snow": { "0%": { transform: "translate3d(0,0,0)" }, "100%": { transform: "translate3d(var(--drift,0px),100%,0)" } },
+        sway: { "0%,100%": { transform: "translateX(-9px)" }, "50%": { transform: "translateX(9px)" } },
+        "flake-spin": { "100%": { transform: "rotate(360deg)" } },
+        "hat-sway": { "0%,100%": { transform: "rotate(0deg)" }, "50%": { transform: "rotate(3.5deg)" } },
       },
       animation: {
         "intro-up": "intro-up 0.8s cubic-bezier(0.22,1,0.36,1) both",
@@ -109,6 +113,10 @@ export default {
         "pulse-ring": "pulse-ring 1.6s ease-out infinite",
         snow: "snow 14s linear infinite",
         twinkle: "twinkle 1.6s ease-in-out infinite",
+        "hero-snow": "hero-snow 14s linear infinite",
+        sway: "sway 4s ease-in-out infinite",
+        "flake-spin": "flake-spin 10s linear infinite",
+        "hat-sway": "hat-sway 5s ease-in-out infinite",
       },
     },
   },

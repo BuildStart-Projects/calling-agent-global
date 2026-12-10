@@ -136,3 +136,133 @@ export function ChristmasFinalCta() {
     </section>
   );
 }
+
+/* ───────────────────────── Hero: layered snow, Santa hat, snow caps ───────────────────────── */
+
+// Deterministic pseudo-random (same flakes on the pre-rendered page and in the app, so nothing jumps on load).
+const rand = (i: number, n: number) => {
+  const x = Math.sin((i + 1) * 12.9898 + n * 78.233) * 43758.5453;
+  return x - Math.floor(x);
+};
+
+/** A six-armed snow crystal. */
+function Crystal({ size }: { size: number }) {
+  return (
+    <svg viewBox="-12 -12 24 24" width={size} height={size} className="block">
+      <g stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" fill="none">
+        {[0, 60, 120].map((a) => (
+          <g key={a} transform={`rotate(${a})`}>
+            <path d="M0 -10.5V10.5" />
+            <path d="M-2.6 -7.6L0 -5.2L2.6 -7.6M-2.6 7.6L0 5.2L2.6 7.6" />
+          </g>
+        ))}
+      </g>
+      <circle r={1.6} fill="currentColor" />
+    </svg>
+  );
+}
+
+/**
+ * Hero snowfall with depth. "back" sits behind the copy and phone (small, soft, slow flakes);
+ * "front" drifts over them (a few larger crystals and flakes). White flakes with a cool shadow so they read on white.
+ */
+export function HeroSnow({ layer }: { layer: "back" | "front" }) {
+  const flakes = useMemo(() => {
+    const make = (count: number, seed: number, f: (r: (n: number) => number) => Record<string, number | boolean>) =>
+      Array.from({ length: count }, (_, i) => f((n) => rand(i + seed, n)));
+    if (layer === "back") return [
+      ...make(50, 0, (r) => ({ left: r(1) * 100, size: 2.5 + r(2) * 2, dur: 17 + r(3) * 11, delay: -r(4) * 28, drift: (r(5) - 0.5) * 50, opacity: 0.7 + r(6) * 0.3, blur: true, sway: 5 + r(7) * 4 })),
+      ...make(38, 100, (r) => ({ left: r(1) * 100, size: 4.5 + r(2) * 3, dur: 11 + r(3) * 6, delay: -r(4) * 17, drift: (r(5) - 0.5) * 80, opacity: 0.9 + r(6) * 0.1, sway: 3.5 + r(7) * 3 })),
+    ];
+    return [
+      ...make(10, 200, (r) => ({ left: 2 + r(1) * 96, size: 6 + r(2) * 2.5, dur: 8 + r(3) * 4, delay: -r(4) * 12, drift: (r(5) - 0.5) * 110, opacity: 0.95, sway: 3 + r(7) * 2 })),
+      ...make(9, 300, (r) => ({ left: 2 + r(1) * 96, size: 13 + r(2) * 9, dur: 9 + r(3) * 5, delay: -r(4) * 14, drift: (r(5) - 0.5) * 120, opacity: 0.95, crystal: true, spin: 7 + r(6) * 8, sway: 3.5 + r(7) * 2.5 })),
+    ];
+  }, [layer]);
+
+  return (
+    <div aria-hidden className={cn("pointer-events-none absolute inset-0 overflow-hidden motion-reduce:hidden", layer === "front" && "z-20")}>
+      {flakes.map((f, i) => (
+        // The wrapper is as tall as the hero, so translateY(100%) carries the flake all the way down at any height;
+        // slower on phones, where the hero is much taller.
+        <span key={i} className={cn("absolute -top-6 h-full animate-hero-snow [animation-duration:calc(var(--dur)*1.5)] sm:[animation-duration:var(--dur)]", layer === "front" && i % 2 === 1 && "hidden sm:block")}
+          style={{ left: `${f.left}%`, opacity: f.opacity as number, animationDelay: `${f.delay}s`, ["--dur" as string]: `${f.dur}s`, ["--drift" as string]: `${f.drift}px` }}>
+          <span className="block animate-sway" style={{ animationDuration: `${f.sway}s`, animationDelay: `${f.delay}s` }}>
+            {f.crystal ? (
+              <span className="block animate-flake-spin text-white [filter:drop-shadow(0_1px_1.5px_rgba(40,72,112,0.45))_drop-shadow(0_0_0.5px_rgba(40,72,112,0.5))]" style={{ animationDuration: `${f.spin}s` }}>
+                <Crystal size={f.size as number} />
+              </span>
+            ) : (
+              <span className={cn("block rounded-full", f.blur ? "bg-[#c9d8e8] blur-[0.3px]" : "bg-white shadow-[0_0_0_0.6px_rgba(96,130,170,0.35),0_1px_3px_rgba(40,72,112,0.3)]")}
+                style={{ width: f.size as number, height: f.size as number }} />
+            )}
+          </span>
+        </span>
+      ))}
+    </div>
+  );
+}
+
+// Fur bumps along the brim: irregular, like real fluff.
+const FUR: Array<[number, number, number]> = [
+  [14, 121, 11.5], [27, 109, 9], [41, 106.5, 10.5], [57, 109, 8], [70, 106, 10], [86, 108.5, 9.5], [100, 105.5, 8.5], [114, 108, 10.5],
+  [130, 106, 9], [144, 109, 10], [159, 107, 8.5], [172, 111, 9.5], [181, 122, 10.5],
+  [24, 135, 9.5], [40, 138, 8.5], [55, 136, 10], [72, 138.5, 8], [88, 136.5, 9.5], [104, 139, 8.5], [120, 136, 10],
+  [137, 138.5, 8], [152, 136, 9.5], [167, 135, 9],
+];
+
+/** Santa hat that sits on the phone's top-left corner and sways a little. */
+export function SantaHat({ className }: { className?: string }) {
+  return (
+    <div aria-hidden className={cn("pointer-events-none absolute z-10", className)}>
+      <div className="origin-[35%_85%] motion-safe:animate-hat-sway [filter:drop-shadow(0_10px_10px_rgba(0,0,0,0.22))_drop-shadow(0_2px_2px_rgba(0,0,0,0.15))]">
+        <svg viewBox="0 0 200 150" className="block h-auto w-full overflow-visible">
+          <defs>
+            <linearGradient id="hat-red" x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0" stopColor="#f0474b" />
+              <stop offset="0.55" stopColor="#c8202a" />
+              <stop offset="1" stopColor="#8e1119" />
+            </linearGradient>
+            <linearGradient id="hat-fur" gradientUnits="userSpaceOnUse" x1="0" y1="100" x2="0" y2="146">
+              <stop offset="0" stopColor="#ffffff" />
+              <stop offset="0.6" stopColor="#f4f7fa" />
+              <stop offset="1" stopColor="#d9e2ec" />
+            </linearGradient>
+            <radialGradient id="hat-pom" cx="0.38" cy="0.32" r="0.7">
+              <stop offset="0" stopColor="#ffffff" />
+              <stop offset="0.65" stopColor="#f2f5f8" />
+              <stop offset="1" stopColor="#cfd9e4" />
+            </radialGradient>
+          </defs>
+          {/* Body: rises from the brim, then flops over to the right. */}
+          <path d="M28 120C33 80 60 36 106 22C140 12 170 28 182 74C170 58 152 50 136 54C148 74 156 98 162 120Z" fill="url(#hat-red)" />
+          {/* Light on the left, shade inside the fold and above the brim. */}
+          <path d="M44 116C50 84 70 52 102 34C82 54 66 84 60 117Z" fill="#fff" opacity="0.2" />
+          <path d="M136 54C152 50 170 58 182 74C168 66 152 62 140 64Z" fill="#5c0a10" opacity="0.45" />
+          <path d="M136 54C148 74 156 98 162 120L148 120C144 98 140 78 132 60Z" fill="#5c0a10" opacity="0.18" />
+          {/* Fluffy brim. */}
+          <g fill="url(#hat-fur)">
+            <rect x="14" y="108" width="164" height="30" rx="15" />
+            {FUR.map(([x, y, r], i) => <circle key={i} cx={x} cy={y} r={r} />)}
+          </g>
+          <path d="M24 114C60 108 130 108 170 113" stroke="#fff" strokeWidth="3" strokeLinecap="round" fill="none" opacity="0.9" />
+          {/* Pompom. */}
+          <g>
+            <circle cx="182" cy="80" r="16" fill="url(#hat-pom)" />
+            <circle cx="170" cy="72" r="6" fill="#fff" opacity="0.9" />
+            <circle cx="192" cy="90" r="5" fill="#dfe6ee" />
+          </g>
+        </svg>
+      </div>
+    </div>
+  );
+}
+
+/** A little ridge of snow resting on top of a floating card. */
+export function SnowCap() {
+  return (
+    <svg aria-hidden viewBox="0 0 120 14" preserveAspectRatio="none" className="pointer-events-none absolute -top-[7px] left-2 right-2 h-[13px] w-[calc(100%-16px)] [filter:drop-shadow(0_1px_1px_rgba(40,72,112,0.22))]">
+      <path d="M0 12C4 6 10 3 18 4C24 1 34 0 42 3C50 0 62 1 70 4C78 1 90 1 98 4C106 2 114 5 120 11L120 12C110 12 104 14 98 12C94 14 90 14 86 12C70 13 40 12 24 12C16 14 12 14 8 12Z" fill="#fff" />
+    </svg>
+  );
+}
