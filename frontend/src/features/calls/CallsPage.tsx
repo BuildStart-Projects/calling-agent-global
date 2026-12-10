@@ -17,7 +17,7 @@ type Call = {
   outcome: string; summary: string | null; transcript: Array<{ role: string; text: string }>; flags: Array<{ claim: string; reason: string }>;
   recording_key: string | null; recording_expired_at?: string | null; contact: { name: string | null } | null; created_at: string;
   channel?: "whatsapp" | "landline";
-  engine_call_id?: string; scheduled_call_id?: string | null;
+  engine_call_id?: string; scheduled_call_id?: string | null; confirmation_call_id?: string | null;
 };
 const OUTCOME: Record<string, { label: string; cls: string }> = {
   answered: { label: "Answered", cls: "bg-success/10 text-success" }, lead: { label: "Lead", cls: "bg-info/10 text-info" },
@@ -77,6 +77,7 @@ export default function CallsPage() {
                       <span className="truncate font-medium">{c.contact?.name ?? c.caller_number ?? "Unknown"}</span>
                       {c.channel === "landline" && <span className="rounded-full bg-info/10 px-2 py-0.5 text-[11px] font-medium text-info">Landline</span>}
                       {c.scheduled_call_id && <span className="rounded-full bg-muted px-2 py-0.5 text-[11px] font-medium text-muted-foreground">Scheduled callback</span>}
+                      {c.confirmation_call_id && <span className="rounded-full bg-muted px-2 py-0.5 text-[11px] font-medium text-muted-foreground">Confirmation call</span>}
                       {c.flags?.length > 0 && <AlertTriangle className="h-3.5 w-3.5 text-warning" aria-label="Needs review" />}
                     </span>
                     <span className="block truncate text-sm text-muted-foreground">{c.summary ?? (c.duration_seconds ? "Summary on the way…" : "")}</span>
@@ -115,7 +116,7 @@ function CallDetail({ call }: { call: Call }) {
     <>
       <SheetHeader>
         <SheetTitle>{call.contact?.name ?? call.caller_number ?? "Call"}</SheetTitle>
-        <p className="text-sm text-muted-foreground">{call.started_at ? format(new Date(call.started_at), "PPp") : ""} · {call.scheduled_call_id ? "scheduled callback" : call.direction}{call.channel === "landline" ? " · landline" : ""}</p>
+        <p className="text-sm text-muted-foreground">{call.started_at ? format(new Date(call.started_at), "PPp") : ""} · {call.confirmation_call_id ? "confirmation call" : call.scheduled_call_id ? "scheduled callback" : call.direction}{call.channel === "landline" ? " · landline" : ""}</p>
       </SheetHeader>
       <div className="mt-6 space-y-5">
         {call.engine_call_id && call.outcome === "callback_scheduled" && <CallbackForCall engineCallId={call.engine_call_id} />}

@@ -9,9 +9,9 @@ export const MAX_RING_ATTEMPTS = 3;          // no answer / busy, then the owner
 export const RETRY_MINUTES = 10;             // between unanswered attempts
 export const UNAVAILABLE_GIVE_UP_MINUTES = 60; // agent/line offline this long after the due time → alert the owner
 
-type Parts = { y: number; m: number; d: number; h: number; mi: number };
+export type Parts = { y: number; m: number; d: number; h: number; mi: number };
 
-function partsIn(date: Date, tz: string): Parts {
+export function partsIn(date: Date, tz: string): Parts {
   const f = new Intl.DateTimeFormat("en-US", { timeZone: tz, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" });
   const p = Object.fromEntries(f.formatToParts(date).map((x) => [x.type, x.value]));
   return { y: +p.year, m: +p.month, d: +p.day, h: +p.hour % 24, mi: +p.minute };

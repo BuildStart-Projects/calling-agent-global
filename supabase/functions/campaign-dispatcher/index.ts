@@ -67,7 +67,9 @@ serveHandler("campaign-dispatcher", async (req, { requestId }) => {
 
       // Pacing: concurrency, gap between dials, daily cap.
       const { count: inFlight } = await db.from("campaign_targets").select("id", { count: "exact", head: true }).eq("campaign_id", c.id).eq("status", "calling");
-      let slots = Math.max(0, Math.min(s.concurrency ?? 1, lineMax) - (inFlight ?? 0));
+      // Confirmation calls in progress on this agent's line share its capacity (no overlapping automated calls).
+      const { count: confirming } = await db.from("confirmation_calls").select("id", { count: "exact", head: true }).eq("agent_id", agent.id).eq("status", "calling").eq("channel", landline ? "landline" : "whatsapp");
+      let slots = Math.max(0, Math.min(s.concurrency ?? 1, lineMax) - (inFlight ?? 0) - (confirming ?? 0));
       if (!slots) continue;
       if (c.last_dial_at && Date.now() - +new Date(c.last_dial_at) < (s.gap_seconds ?? 30) * 1000) continue;
       const { count: today } = await db.from("campaign_targets").select("id", { count: "exact", head: true }).eq("campaign_id", c.id).gte("last_attempt_at", new Date(Date.now() - 86_400_000).toISOString());

@@ -19,11 +19,14 @@ import { cn } from "@/lib/utils";
 import { useAgents } from "@/features/agents/useAgents";
 import { useAgentKnowledge } from "@/features/knowledge/useAgentKnowledge";
 import { WeeklyHoursDialog } from "@/features/blueprint/sections";
+import { AutoConfirmSwitch, ConfirmAllButton, ConfirmByCallButton, ConfirmStatusBadge } from "@/features/confirm/ConfirmCall";
+import { CheckCircle2 } from "lucide-react";
 
 type Booking = {
   id: string; ref: string; service_name: string | null; service_id: string | null; starts_at: string; ends_at: string;
   status: "pending" | "confirmed" | "cancelled" | "completed" | "no_show"; source: string; customer_name: string | null;
   customer_phone: string | null; address: string | null; notes: string | null; is_test: boolean;
+  contact_id: string | null; customer_confirmed_at: string | null; confirm_call_status: string | null;
 };
 type View = "week" | "day" | "month";
 const HOUR_PX = 56;
@@ -90,13 +93,18 @@ function Calendar({ agentId, agents, onAgent }: { agentId: string; agents: Array
     : view === "week" ? `${fmt(fromZoned(days[0]!.y, days[0]!.m, days[0]!.d, 12, 0, tz), tz, { month: "short", day: "numeric" })} – ${fmt(fromZoned(days[6]!.y, days[6]!.m, days[6]!.d, 12, 0, tz), tz, { month: "short", day: "numeric", year: "numeric" })}`
     : fmt(fromZoned(anchor.y, anchor.m, anchor.d, 12, 0, tz), tz, { weekday: "long", month: "long", day: "numeric" });
   const upcoming = (bookings ?? []).filter((b) => new Date(b.starts_at) > new Date() && ["confirmed", "pending"].includes(b.status)).slice(0, 5);
+  // Keep the open booking in sync with live updates (confirmation call status changes while the sheet is open).
+  const liveOpen = openBooking ? (bookings ?? []).find((b) => b.id === openBooking.id) ?? openBooking : null;
+  const queuedCalls = (bookings ?? []).filter((b) => b.confirm_call_status === "queued").length;
 
   return (
     <div className="flex h-[calc(100dvh-4rem)] flex-col pb-16 sm:pb-0">
       <div className="flex flex-wrap items-center gap-2 border-b px-4 py-3 sm:px-6">
         <h1 className="mr-2 text-lg font-semibold">Bookings</h1>
         {agents.length > 1 && <Select value={agentId} onValueChange={onAgent}><SelectTrigger className="h-9 w-44"><SelectValue /></SelectTrigger><SelectContent>{agents.map((a) => <SelectItem key={a.id} value={a.id}>{a.name}</SelectItem>)}</SelectContent></Select>}
-        <div className="ml-auto flex gap-2">
+        <div className="ml-auto flex flex-wrap items-center gap-2">
+          {k?.bookingSettings && <AutoConfirmSwitch key={agentId} agentId={agentId} value={k.bookingSettings.auto_confirm_calls ?? true} onChanged={() => qc.invalidateQueries({ queryKey: ["knowledge", agentId] })} />}
+          <ConfirmAllButton kind="booking" agentId={agentId} queuedCount={queuedCalls} />
           <Button variant="outline" size="sm" onClick={() => setHoursOpen(true)}><Settings2 className="mr-1 h-4 w-4" /><span className="hidden sm:inline">Availability</span></Button>
           <Button size="sm" onClick={() => setNewAt(null)}><Plus className="mr-1 h-4 w-4" />New booking</Button>
         </div>
@@ -152,19 +160,21 @@ function Calendar({ agentId, agents, onAgent }: { agentId: string; agents: Array
               <li key={b.id}><button onClick={() => setOpenBooking(b)} className="w-full rounded-lg border p-2.5 text-left text-sm hover:bg-muted/50">
                 <p className="font-medium">{b.customer_name ?? "Customer"}</p>
                 <p className="text-xs text-muted-foreground">{b.service_name ?? "Appointment"} · {fmt(new Date(b.starts_at), tz, { weekday: "short", hour: "2-digit", minute: "2-digit" })}</p>
+                <ConfirmStatusBadge status={b.confirm_call_status} confirmedAt={b.customer_confirmed_at} className="mt-1.5" />
               </button></li>))}</ul> : <p className="mt-3 text-sm text-muted-foreground">Nothing scheduled in this range.</p>}
             <div className="mt-6 space-y-1.5 text-xs text-muted-foreground">
               <p className="flex items-center gap-2"><span className="h-3 w-3 rounded bg-brand-50 ring-1 ring-brand-500/30" />Available</p>
               <p className="flex items-center gap-2"><span className="hatched h-3 w-3 rounded" />Closed</p>
               <p className="flex items-center gap-2"><span className="h-3 w-3 rounded bg-brand-600" />Confirmed</p>
               <p className="flex items-center gap-2"><span className="h-3 w-3 rounded border border-dashed border-warning bg-warning/15" />Pending</p>
+              <p className="flex items-center gap-2"><CheckCircle2 className="h-3 w-3 text-brand-600" />Confirmed by the customer</p>
             </div>
           </aside>
         </div>
       )}
 
       <Sheet open={Boolean(openBooking)} onOpenChange={(o) => !o && setOpenBooking(null)}>
-        <SheetContent className="w-full sm:max-w-md">{openBooking && <BookingDetail booking={openBooking} tz={tz} onDone={() => { setOpenBooking(null); qc.invalidateQueries({ queryKey: ["bookings", agentId] }); }} />}</SheetContent>
+        <SheetContent className="w-full sm:max-w-md">{liveOpen && <BookingDetail booking={liveOpen} tz={tz} onDone={() => { setOpenBooking(null); qc.invalidateQueries({ queryKey: ["bookings", agentId] }); }} />}</SheetContent>
       </Sheet>
       {newAt !== undefined && k && <NewBookingDialog agentId={agentId} tz={tz} at={newAt} services={k.catalog.filter((c) => c.kind === "service")} onClose={() => setNewAt(undefined)} onSaved={() => qc.invalidateQueries({ queryKey: ["bookings", agentId] })} />}
       {hoursOpen && k && <WeeklyHoursDialog k={k} onClose={() => setHoursOpen(false)} />}
@@ -207,7 +217,7 @@ function DayColumn({ day, tz, minHour, maxHour, rules, bookings, today, onOpen, 
         return (
           <button key={b.id} onClick={() => onOpen(b)} className={cn("absolute z-[6] overflow-hidden rounded-md border px-1.5 py-1 text-left text-[11px] leading-tight shadow-sm transition-transform hover:scale-[1.02]", STATUS[b.status].block)}
             style={{ top: top + 1, height, left: `calc(${(li / lanes.length) * 100}% + 2px)`, width: `calc(${100 / lanes.length}% - 4px)` }}>
-            <span className="flex items-center gap-1 font-semibold"><Icon className="h-3 w-3 shrink-0" /><span className="truncate">{b.customer_name ?? "Customer"}</span></span>
+            <span className="flex items-center gap-1 font-semibold"><Icon className="h-3 w-3 shrink-0" /><span className="truncate">{b.customer_name ?? "Customer"}</span>{b.customer_confirmed_at && <CheckCircle2 className="ml-auto h-3 w-3 shrink-0" aria-label="Confirmed by the customer" />}</span>
             <span className="block truncate opacity-90">{b.service_name ?? "Appointment"}</span>
             {height > 44 && <span className="block opacity-80">{String(s.h).padStart(2, "0")}:{String(s.min).padStart(2, "0")}</span>}
           </button>
@@ -249,7 +259,7 @@ function DayAgenda({ day, bookings, tz, onOpen }: { day: { y: number; m: number;
         <li key={b.id}><button onClick={() => onOpen(b)} className="flex w-full items-center gap-3 rounded-xl border bg-card p-3 text-left">
           <span className="w-14 text-sm font-semibold tabular">{fmt(new Date(b.starts_at), tz, { hour: "2-digit", minute: "2-digit" })}</span>
           <span className="min-w-0 flex-1"><span className="block truncate font-medium">{b.customer_name ?? "Customer"}</span><span className="block truncate text-xs text-muted-foreground">{b.service_name ?? "Appointment"}</span></span>
-          <span className={cn("rounded-full px-2 py-0.5 text-[11px]", STATUS[b.status].chip)}>{STATUS[b.status].label}</span>
+          <span className="flex flex-col items-end gap-1"><span className={cn("rounded-full px-2 py-0.5 text-[11px]", STATUS[b.status].chip)}>{STATUS[b.status].label}</span><ConfirmStatusBadge status={b.confirm_call_status} confirmedAt={b.customer_confirmed_at} /></span>
         </button></li>
       ))}
     </ul>
@@ -280,6 +290,12 @@ function BookingDetail({ booking: b, tz, onDone }: { booking: Booking; tz: strin
         <SheetTitle className="flex items-center gap-2">{b.customer_name ?? "Customer"} <span className={cn("rounded-full px-2 py-0.5 text-xs font-medium", STATUS[b.status].chip)}>{STATUS[b.status].label}</span></SheetTitle>
         <p className="text-sm text-muted-foreground">{b.ref}{b.is_test && " · test booking"}</p>
       </SheetHeader>
+      {["confirmed", "pending"].includes(b.status) && !b.is_test && new Date(b.starts_at) > new Date() && (b.customer_phone || b.contact_id) && (
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border bg-muted/30 p-3">
+          <span className="text-sm">{b.customer_confirmed_at ? <ConfirmStatusBadge status={b.confirm_call_status} confirmedAt={b.customer_confirmed_at} /> : b.confirm_call_status ? <ConfirmStatusBadge status={b.confirm_call_status} /> : <span className="text-muted-foreground">Not confirmed by the customer yet</span>}</span>
+          <ConfirmByCallButton kind="booking" id={b.id} status={b.confirm_call_status} confirmedAt={b.customer_confirmed_at} />
+        </div>
+      )}
       <div className="mt-6 space-y-4 text-sm">
         <div className="rounded-xl border p-4">
           <p className="font-medium">{b.service_name ?? "Appointment"}</p>

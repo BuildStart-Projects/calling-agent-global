@@ -12,11 +12,13 @@ import { supabase } from "@/lib/supabase";
 import { formatMoney } from "@/lib/format";
 import { useAuth } from "@/features/auth/AuthProvider";
 import { cn } from "@/lib/utils";
+import { ConfirmAllButton, ConfirmByCallButton, ConfirmStatusBadge } from "@/features/confirm/ConfirmCall";
 
 type Order = {
   id: string; ref: string; items: Array<{ name: string; qty: number; total_minor: number; options?: Record<string, string> }>; subtotal_minor: number; delivery_fee_minor: number;
   total_minor: number; currency: string; fulfillment: "delivery" | "pickup"; address: string | null; payment_method: string | null; customer_name: string | null;
   customer_phone: string | null; status: "new" | "confirmed" | "preparing" | "completed" | "cancelled"; source: string; notes: string | null; is_test: boolean; created_at: string;
+  contact_id: string | null; customer_confirmed_at: string | null; confirm_call_status: string | null;
 };
 const TABS: Array<[Order["status"], string]> = [["new", "New"], ["confirmed", "Confirmed"], ["preparing", "Preparing"], ["completed", "Completed"], ["cancelled", "Cancelled"]];
 const NEXT: Partial<Record<Order["status"], [Order["status"], string]>> = { new: ["confirmed", "Confirm order"], confirmed: ["preparing", "Start preparing"], preparing: ["completed", "Mark completed"] };
@@ -41,6 +43,8 @@ export default function OrdersPage() {
   }, [workspace?.id, qc]);
   const counts = useMemo(() => Object.fromEntries(TABS.map(([s]) => [s, (data ?? []).filter((o) => o.status === s).length])), [data]);
   const rows = (data ?? []).filter((o) => o.status === tab);
+  const queuedCalls = (data ?? []).filter((o) => o.confirm_call_status === "queued").length;
+  const callable = (o: Order) => o.status === "new" && Boolean(o.customer_phone || o.contact_id);
   const setStatus = async (o: Order, status: Order["status"]) => {
     const { error } = await supabase.from("orders").update({ status }).eq("id", o.id);
     if (error) return toast.error("Couldn't update the order.");
@@ -48,21 +52,22 @@ export default function OrdersPage() {
   };
   return (
     <>
-      <PageHeader title="Orders" description="Orders taken by your agent on calls and WhatsApp." />
+      <PageHeader title="Orders" description="Orders taken by your agent on calls and WhatsApp." actions={<ConfirmAllButton kind="order" queuedCount={queuedCalls} />} />
       <PageBody className="space-y-4">
         <div className="flex gap-1.5 overflow-x-auto">{TABS.map(([s, l]) => <button key={s} onClick={() => setTab(s)} className={cn("whitespace-nowrap rounded-full px-3 py-1.5 text-sm", tab === s ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground")}>{l}{counts[s] ? <span className="ml-1.5 tabular opacity-80">{counts[s]}</span> : null}</button>)}</div>
         {isLoading ? <Skeleton className="h-64 rounded-xl" /> : !rows.length ? <EmptyState icon={ShoppingBag} title={tab === "new" ? "No new orders" : `No ${tab} orders`} description="Orders appear here the moment a customer confirms one." /> : (
           <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
             {rows.map((o) => (
-              <button key={o.id} onClick={() => setOpen(o)} className="surface p-4 text-left transition-colors hover:border-brand-500/50">
+              <div key={o.id} role="button" tabIndex={0} onClick={() => setOpen(o)} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setOpen(o); } }} className="surface cursor-pointer p-4 text-left transition-colors hover:border-brand-500/50">
                 <div className="flex items-center justify-between"><span className="font-semibold">{o.ref}</span><span className="text-xs text-muted-foreground">{formatDistanceToNow(new Date(o.created_at), { addSuffix: true })}</span></div>
-                <p className="mt-1 text-sm">{o.customer_name ?? "Customer"}</p>
+                <p className="mt-1 flex flex-wrap items-center gap-2 text-sm">{o.customer_name ?? "Customer"}<ConfirmStatusBadge status={o.confirm_call_status} confirmedAt={o.customer_confirmed_at} /></p>
                 <p className="mt-2 line-clamp-2 text-sm text-muted-foreground">{o.items.map((i) => `${i.qty}× ${i.name}`).join(", ")}</p>
                 <div className="mt-3 flex items-center justify-between">
                   <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">{o.fulfillment === "delivery" ? <Truck className="h-3.5 w-3.5" /> : <Store className="h-3.5 w-3.5" />}{o.fulfillment} · {o.source === "call" ? <Phone className="h-3 w-3" /> : <MessageCircle className="h-3 w-3" />}</span>
                   <span className="font-display text-lg font-semibold tabular">{formatMoney(o.total_minor, o.currency)}</span>
                 </div>
-              </button>
+                {callable(o) && <div className="mt-3 border-t pt-3"><ConfirmByCallButton kind="order" id={o.id} status={o.confirm_call_status} confirmedAt={o.customer_confirmed_at} className="w-full" /></div>}
+              </div>
             ))}
           </div>
         )}
@@ -71,7 +76,7 @@ export default function OrdersPage() {
         <SheetContent className="w-full overflow-y-auto sm:max-w-md">
           {open && (
             <>
-              <SheetHeader><SheetTitle>Order {open.ref}</SheetTitle><p className="text-sm text-muted-foreground">{format(new Date(open.created_at), "PPp")} · via {open.source}</p></SheetHeader>
+              <SheetHeader><SheetTitle className="flex flex-wrap items-center gap-2">Order {open.ref}<ConfirmStatusBadge status={open.confirm_call_status} confirmedAt={open.customer_confirmed_at} /></SheetTitle><p className="text-sm text-muted-foreground">{format(new Date(open.created_at), "PPp")} · via {open.source}</p></SheetHeader>
               <div className="mt-6 space-y-4 text-sm">
                 <div className="rounded-xl border p-4">
                   {open.items.map((i, idx) => <div key={idx} className="flex justify-between py-1"><span>{i.qty}× {i.name}{i.options && Object.keys(i.options).length ? <span className="text-muted-foreground"> ({Object.values(i.options).join(", ")})</span> : null}</span><span className="tabular">{formatMoney(i.total_minor, open.currency)}</span></div>)}
@@ -89,6 +94,7 @@ export default function OrdersPage() {
                   {open.notes && <p className="text-muted-foreground">{open.notes}</p>}
                 </div>
                 <div className="flex flex-wrap gap-2">
+                  {callable(open) && <ConfirmByCallButton kind="order" id={open.id} status={data?.find((o) => o.id === open.id)?.confirm_call_status ?? open.confirm_call_status} confirmedAt={open.customer_confirmed_at} size="default" />}
                   {NEXT[open.status] && <Button onClick={() => setStatus(open, NEXT[open.status]![0])}>{NEXT[open.status]![1]}</Button>}
                   {open.status !== "cancelled" && open.status !== "completed" && <Button variant="outline" className="text-destructive" onClick={() => setStatus(open, "cancelled")}>Cancel order</Button>}
                 </div>

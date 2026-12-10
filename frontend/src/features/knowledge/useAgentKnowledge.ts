@@ -11,6 +11,8 @@ export type AvailabilityRule = { id: string; weekday: number; start_time: string
 export type BookingSettings = {
   timezone: string; slot_interval_minutes: number; buffer_minutes: number; capacity: number;
   min_notice_minutes: number; max_days_ahead: number; auto_confirm: boolean; default_duration_minutes: number;
+  /** Confirmation calls the day before (migration 20261210000026). */
+  auto_confirm_calls?: boolean;
 };
 export type FieldMeta = Record<string, { source?: "ai" | "user" | "document"; locked?: boolean; updated_at?: string }>;
 export type BlueprintData = {

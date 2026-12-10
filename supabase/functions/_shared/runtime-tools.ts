@@ -5,6 +5,7 @@ import { engine } from "./engine.ts";
 import { FIXED, fill } from "./fixed-messages.ts";
 import { BOOKING_TOOLS, ORDER_TOOLS, COMMERCE_TOOL_NAMES, runCommerceTool } from "./commerce-tools.ts";
 import { scheduleCallback } from "./callbacks.ts";
+import { recordConfirmation } from "./confirmations.ts";
 
 export type RuntimeCtx = {
   db: SupabaseClient;
@@ -103,6 +104,20 @@ export function CALLING_TOOL_DECLARATIONS(type: string): ToolDecl[] {
         },
       },
     },
+    {
+      name: "record_confirmation",
+      description: "Only on confirmation calls (your call context starts with CONFIRMATION CALL): record the customer's answer about their booking or order, once.",
+      parameters: {
+        type: "object",
+        properties: {
+          result: { type: "string", enum: ["confirmed", "cancelled", "rescheduled", "changes_requested", "wrong_number", "call_later"] },
+          note: { type: "string", description: "Short reason or the changes they asked for, in English" },
+          new_start_iso: { type: "string", description: "Bookings, result rescheduled: the exact start_iso from check_availability" },
+          call_back_iso: { type: "string", description: "Result call_later: when to call back, ISO 8601 with offset (leave out if no time given)" },
+        },
+        required: ["result"],
+      },
+    },
     { name: "end_call", description: "End the call after saying goodbye.", parameters: { type: "object", properties: {} } },
   ];
 }
@@ -121,6 +136,7 @@ export async function runRuntimeTool(name: string, args: Record<string, any>, ct
     case "mark_do_not_contact": return markDnc(args, ctx);
     case "record_campaign_outcome": return recordOutcome(args, ctx);
     case "schedule_callback": return scheduleCallbackTool(args, ctx);
+    case "record_confirmation": return recordConfirmation(args, ctx);
     default: return { ok: false, error: "unknown tool" };
   }
 }

@@ -11,6 +11,7 @@ import { aiGenerate, parseJsonObject, MODELS } from "../_shared/llm.ts";
 import { render, template } from "../_shared/templating.ts";
 import { handoff, notify } from "../_shared/runtime-tools.ts";
 import { applyCallbackResult } from "../_shared/callback-results.ts";
+import { applyConfirmationResult } from "../_shared/confirmations.ts";
 import { loadCompileContext, knowledgeBlocks } from "../_shared/compiler.ts";
 
 type Env = { event_id: string; event: string; occurred_at: string; session_id: string; business_id: string; data: Record<string, any> };
@@ -210,6 +211,7 @@ async function onCallEnded(db: Db, agent: Record<string, any>, env: Env) {
     channel: d.channel === "landline" ? "landline" : "whatsapp",
   }, { onConflict: "engine_call_id" }).select("id").maybeSingle();
   await applyCallbackResult(db, agent, d.call_id, false, ended?.id ?? null, d.end_reason);
+  await applyConfirmationResult(db, agent, d.call_id, false, ended?.id ?? null, d.end_reason);
   if (d.client_ref) await onCampaignCall(db, agent, d.client_ref, /busy|reject|declin/i.test(String(d.end_reason ?? "")) ? "busy" : /fail|error|invalid|not_on_whatsapp/i.test(String(d.end_reason ?? "")) ? "failed" : "no_answer", d.call_id);
 }
 
@@ -238,6 +240,7 @@ async function onCallCompleted(db: Db, agent: Record<string, any>, env: Env) {
   }, { onConflict: "engine_call_id" }).select("id").single();
 
   await applyCallbackResult(db, agent, d.call_id, Number(d.duration_seconds ?? 0) > 0, call?.id ?? null, d.end_reason);
+  await applyConfirmationResult(db, agent, d.call_id, Number(d.duration_seconds ?? 0) > 0, call?.id ?? null, d.end_reason);
   if (d.client_ref) await onCampaignCall(db, agent, d.client_ref, Number(d.duration_seconds ?? 0) > 0 ? "answered" : "no_answer", d.call_id);
   await chargeUsage(db, { workspaceId: agent.workspace_id, agentId: agent.id, agentKind: "calling", meter: d.client_ref ? "campaign_call_minutes" : "call_minutes", seconds: Number(d.duration_seconds ?? 0), refType: "call", refId: d.call_id });
   await recordLocalCall(db, agent, d.call_id, d.channel === "landline" ? "landline" : "whatsapp", Number(d.duration_seconds ?? 0));
