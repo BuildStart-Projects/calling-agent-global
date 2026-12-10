@@ -211,7 +211,7 @@ const FUR: Array<[number, number, number]> = [
   [137, 138.5, 8], [152, 136, 9.5], [167, 135, 9],
 ];
 
-/** Santa hat that sits on the phone's top-left corner and sways a little. */
+/** Santa hat for the phone's corner; sways a little. Drawn flopping right; mirror it with -scale-x-100 for the right corner. */
 export function SantaHat({ className }: { className?: string }) {
   return (
     <div aria-hidden className={cn("pointer-events-none absolute z-10", className)}>

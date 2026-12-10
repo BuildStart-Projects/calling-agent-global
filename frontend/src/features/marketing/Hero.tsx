@@ -84,7 +84,7 @@ export function Hero() {
             <p className="mt-1 text-[12px] text-neutral-500"><span className="tabular text-neutral-900">64</span> of 100 called · 18 booked</p>
             <div className="mt-2 h-1.5 w-40 overflow-hidden rounded-full bg-neutral-100"><div className="h-full w-[64%] rounded-full bg-primary" /></div>
           </FloatCard>
-          <FloatCard pos="-right-[64px] top-[110px]" float="animate-float-b" delay={950}>
+          <FloatCard pos={xmas ? "-right-[84px] top-[194px]" : "-right-[64px] top-[110px]"} float="animate-float-b" delay={950}>
             <p className="flex items-center gap-2 text-[12.5px] font-medium text-neutral-950"><CalendarCheck className="h-3.5 w-3.5 text-primary" aria-hidden />New booking</p>
             <p className="mt-0.5 text-[12px] text-neutral-500">{xmas ? "Dec 24, 7:30 PM · Table for 6" : "Tue 3:00 PM · Haircut"}</p>
           </FloatCard>
