@@ -72,7 +72,7 @@ export function HeroPhone({ festive = false }: { festive?: boolean }) {
       </div>
 
       <div className="relative rounded-[46px] bg-neutral-900 p-[9px] shadow-mock">
-        {festive && <SantaHat className="-right-[46px] -top-[52px] w-[160px] rotate-[24deg] -scale-x-100 sm:-right-[50px] sm:-top-[60px] sm:w-[180px]" />}
+        {festive && <SantaHat className="-right-[38px] -top-[62px] w-[160px] rotate-[18deg] sm:-right-[44px] sm:-top-[69px] sm:w-[180px]" />}
         <div
           id="hero-phone-panel"
           role="tabpanel"
