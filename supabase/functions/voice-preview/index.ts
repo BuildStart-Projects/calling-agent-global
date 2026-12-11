@@ -12,6 +12,7 @@ import { requireGate } from "../_shared/entitlements.ts";
 import { enforceRateLimit } from "../_shared/ratelimit.ts";
 import { publicUrl } from "../_shared/supabase.ts";
 import { aiGenerate, MODELS } from "../_shared/llm.ts";
+import { spokenStyleNotes } from "../_shared/spoken-style.ts";
 
 const Preview = z.object({
   voice: z.string().min(2).max(40),
@@ -88,7 +89,7 @@ async function translate(db: Db, userId: string, workspaceId: string, p: z.infer
 
   const { data: models } = await db.from("platform_settings").select("value").eq("key", "models").maybeSingle();
   const model = (models?.value?.light as string) ?? MODELS.light;
-  const system = render((await template(db, "preview.translate")).body, { language_name: `${lang.label} (${lang.code})` });
+  const system = render((await template(db, "preview.translate")).body, { language_name: `${lang.label} (${lang.code})` }) + `\n${spokenStyleNotes(lang.code, lang.label, 2)}`;
   const ask = async (extra = "") => {
     const res = await aiGenerate({ model, temperature: 0.2, maxTokens: 120, messages: [{ role: "system", content: system + extra }, { role: "user", content: p.text.trim() }] });
     await chargeUsage(db, { workspaceId, agentId, agentKind: "orchestrator", meter: "orchestrator_tokens", usage: res.usage, model, refType: "preview_translation", refId: agentId ?? undefined });

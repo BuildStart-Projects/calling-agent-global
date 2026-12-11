@@ -8,6 +8,7 @@ import { alertOwner, notify } from "./runtime-tools.ts";
 import { partsIn, resolveCallbackTime, speakable, validTz, zonedTime } from "./callbacks.ts";
 import { agentProfile, platformSetting } from "./campaigns.ts";
 import { aiGenerate, MODELS } from "./llm.ts";
+import { spokenStyleNotes } from "./spoken-style.ts";
 
 export type ConfirmSettings = {
   auto_start: string; auto_end: string;   // day-before window for automatic booking confirmations (business time)
@@ -195,7 +196,7 @@ export async function confirmationGreeting(row: ConfirmRow, item: Record<string,
     const res = await aiGenerate({
       model: MODELS.light, maxTokens: 200, temperature: 0.2, timeoutMs: 8000,
       messages: [
-        { role: "system", content: `Translate the phone call opening line into the language with code ${p.language}. Natural, polite, spoken style. Keep names, the business name, dates and times correct. Reply with the translation only.` },
+        { role: "system", content: `Translate the phone call opening line into the language with code ${p.language}. Natural, polite, spoken style. Keep names, the business name, dates and times correct. Reply with the translation only.\n${spokenStyleNotes(p.language, p.language, 2)}` },
         { role: "user", content: english },
       ],
     });

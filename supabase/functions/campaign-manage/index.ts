@@ -8,6 +8,7 @@ import { requireGate } from "../_shared/entitlements.ts";
 import { render, template } from "../_shared/templating.ts";
 import { landlineFor } from "../_shared/landline.ts";
 import { agentProfile, fillVars, firstName, normalizePhone, platformSetting, quickAudience, renderCampaignContext, type AudienceRow, type QuickType, type Schedule } from "../_shared/campaigns.ts";
+import { spokenStyleNotes } from "../_shared/spoken-style.ts";
 
 const QUICK = ["leads_24h", "missed_callers", "confirm_tomorrow", "retry_no_answers", "win_back", "follow_up_inquiries", "feedback"] as const;
 const GOAL = ["lead_follow_up", "missed_callers", "booking_confirmation", "promotion", "reactivation", "feedback", "custom"] as const;
@@ -184,7 +185,7 @@ serveHandler("campaign-manage", async (req) => {
   async function writeScript(c: Record<string, any>, brief: string) {
     const t = await template(db, "campaign.script_writer");
     const langName = new Intl.DisplayNames(["en"], { type: "language" }).of(profile.language.split("-")[0]!) ?? "English";
-    const system = render(t.body, { industry: profile.industry, business_name: profile.name, brief: brief.replace(/"/g, "'"), goal_type: c.goal_type, language_name: langName });
+    const system = render(t.body, { industry: profile.industry, business_name: profile.name, brief: brief.replace(/"/g, "'"), goal_type: c.goal_type, language_name: langName, spoken_style_notes: spokenStyleNotes(profile.language, langName, 3) });
     const res = await aiGenerate({ model: MODELS.orchestrator, messages: [{ role: "system", content: system }, { role: "user", content: "Write the campaign." }], maxTokens: 900, temperature: 0.4 });
     await chargeUsage(db, { workspaceId: agent.workspace_id, agentId: agent.id, agentKind: "orchestrator", meter: "orchestrator_tokens", usage: res.usage, refType: "campaign", refId: c.id, campaignId: c.id });
     const j = parseJsonObject<Record<string, any>>(res.text);

@@ -16,6 +16,8 @@ export const MODELS = {
   extractor: "google/gemini-2.5-flash-lite",
   summarizer: "google/gemini-3-flash-preview",
   light: "google/gemini-2.5-flash-lite",
+  // Short fixed lines the agent speaks word for word (greetings): quality matters more than cost here.
+  writer: "google/gemini-3-flash-preview",
 } as const;
 
 export async function aiGenerate(p: { model: string; messages: ChatMessage[]; maxTokens?: number; temperature?: number; timeoutMs?: number }): Promise<{ text: string; usage: Usage; finishReason: string }> {

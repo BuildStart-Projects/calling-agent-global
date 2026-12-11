@@ -5,6 +5,7 @@ import { aiGenerate, parseJsonObject, MODELS, type Usage, addUsage } from "./llm
 import { FIXED, fill } from "./fixed-messages.ts";
 import type { AgentConfigPayload } from "./engine.ts";
 import { CALLING_TOOL_DECLARATIONS } from "./runtime-tools.ts";
+import { spokenStyleBlock, spokenStyleNotes } from "./spoken-style.ts";
 
 const DAY_ORDER = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
 const DAY_LABEL: Record<string, string> = { mon: "Mon", tue: "Tue", wed: "Wed", thu: "Thu", fri: "Fri", sat: "Sat", sun: "Sun" };
@@ -153,10 +154,12 @@ export async function ensureShortTexts(db: SupabaseClient, c: CompileContext): P
   const prompt = render(t.body, {
     business_name: businessName, industry: c.blueprint.business?.industry ?? "business", language_name: languageName(c, lang),
     persona_style: cfg?.persona_style ?? "friendly", emoji_rule: EMOJI_RULE[mcfg?.emoji_level ?? "light"],
+    spoken_style_notes: spokenStyleNotes(lang, languageName(c, lang), 5),
     off_topic_source: fill(FIXED.agent_off_topic, { business_name: businessName }),
     handoff_caller_source: FIXED.handoff_caller_line, handoff_chat_source: FIXED.handoff_chat_line,
   });
-  const res = await aiGenerate({ model: MODELS.light, messages: [{ role: "user", content: prompt }], maxTokens: 700, temperature: 0.4 });
+  // These lines are spoken word for word on every call, so they get the stronger writer model (one call per agent).
+  const res = await aiGenerate({ model: MODELS.writer, messages: [{ role: "user", content: prompt }], maxTokens: 2000, temperature: 0.5 });
   const j = parseJsonObject<Record<string, string>>(res.text) ?? {};
   const isEnglish = lang.startsWith("en");
   const offTopic = isEnglish ? fill(FIXED.agent_off_topic, { business_name: businessName }) : j.off_topic_reply;
@@ -179,9 +182,11 @@ export async function compileCalling(db: SupabaseClient, c: CompileContext) {
   const [base, type] = await Promise.all([template(db, "calling.base"), template(db, `calling.type.${c.agent.type}`)]);
   const vars = sharedVars(c, c.calling);
   const t = splitType(render(type.body, vars));
+  const lang = c.calling?.language ?? c.workspace.locale ?? "en-US";
   const prompt = render(base.body, {
     ...vars, ...knowledgeBlocks(c, "calling", 24_000),
     type_objective: t.objective, type_flow: t.flow,
+    spoken_style_block: spokenStyleBlock(lang, languageName(c, lang)),
     off_topic_reply: c.calling?.off_topic_reply ?? fill(FIXED.agent_off_topic, { business_name: vars.business_name }),
     handoff_caller_line: c.calling?.handoff_caller_line ?? FIXED.handoff_caller_line,
   });
