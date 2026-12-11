@@ -2,6 +2,7 @@ import type { SupabaseClient } from "npm:@supabase/supabase-js@2";
 import { compileCalling, compileMessaging, engineConfig, ensureShortTexts, loadCompileContext, sha256 } from "./compiler.ts";
 import { engine } from "./engine.ts";
 import { chargeUsage } from "./credits.ts";
+import { ensureSalesPlaybook } from "./sales-playbook-writer.ts";
 
 /** Compiles both agents' prompts and (when the agent is registered with the engine) pushes the voice config. */
 export async function compileAgent(db: SupabaseClient, agentId: string, opts: { pushEngine?: boolean } = {}) {
@@ -10,6 +11,14 @@ export async function compileAgent(db: SupabaseClient, agentId: string, opts: { 
   if (short.updated) ctx = await loadCompileContext(db, agentId);
   if (short.usage.input_tokens) {
     await chargeUsage(db, { workspaceId: ctx.workspace.id, agentId, agentKind: "orchestrator", meter: "orchestrator_tokens", usage: short.usage, refType: "compile", refId: agentId });
+  }
+  // Sales agents: draft the sales playbook once setup is done and there is none yet (owner reviews it later).
+  if (ctx.agent.type === "sales") {
+    const pb = await ensureSalesPlaybook(db, ctx);
+    if (pb.updated) ctx = await loadCompileContext(db, agentId);
+    if (pb.usage.input_tokens) {
+      await chargeUsage(db, { workspaceId: ctx.workspace.id, agentId, agentKind: "orchestrator", meter: "orchestrator_tokens", usage: pb.usage, refType: "compile", refId: agentId });
+    }
   }
   const calling = await compileCalling(db, ctx);
   const messaging = await compileMessaging(db, ctx);

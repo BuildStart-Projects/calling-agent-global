@@ -112,6 +112,21 @@ export const ORCHESTRATOR_TOOLS: Record<string, ToolSpec> = {
     description: "Save the phone number that should get a WhatsApp alert when a customer asks for a human.",
     parameters: { type: "object", properties: { phone: str("Phone number in international format") }, required: ["phone"] },
   },
+  save_sales_notes: {
+    name: "save_sales_notes",
+    description: "Sales agents only: save what the owner says about their customers and how they sell. Use the owner's own facts; only include fields you are changing.",
+    parameters: {
+      type: "object",
+      properties: {
+        who_buys: str("The kinds of people who usually buy, in the owner's words (e.g. 'school leavers, working adults, parents')"),
+        why_they_buy: str("The problems or goals that make them buy"),
+        hesitations: str("What people usually doubt or hesitate about, and how the owner answers it"),
+        proof: str("Results, reviews, years in business, well-known customers, guarantees the owner stated"),
+        next_step: { type: "string", enum: ["pay", "order", "register", "visit", "demo", "callback", "whatsapp_details"], description: "What an interested customer should do next" },
+        next_step_how: str("How that next step works (e.g. 'pay by bank transfer and send the slip', 'visit the showroom in Colombo 5')"),
+      },
+    },
+  },
   ask_question: {
     name: "ask_question",
     description: "Ask the owner ONE question. This is the only way to ask questions.",
@@ -157,7 +172,7 @@ export type ToolEvent = { type: "blueprint_patch"; path: string; value?: unknown
 
 export type ToolContext = {
   db: SupabaseClient;
-  agent: { id: string; type: "booking" | "inquiry" | "order"; wa_phone: string | null };
+  agent: { id: string; type: "booking" | "sales" | "order"; wa_phone: string | null };
   workspace: { currency: string; timezone: string };
   provenance: Provenance;
   source: "ai" | "document";
@@ -173,6 +188,7 @@ export async function runOrchestratorTool(name: string, args: Record<string, unk
     case "upsert_faqs": return upsertFaqs(args, ctx);
     case "set_availability": return setAvailability(args, ctx);
     case "set_handoff_phone": return setHandoff(args, ctx);
+    case "save_sales_notes": return saveSalesNotes(args, ctx);
     default: return { ok: false, error: `unknown tool ${name}` };
   }
 }
@@ -215,6 +231,26 @@ async function updateBlueprint(args: Record<string, unknown>, ctx: ToolContext):
   for (const p of applied) ctx.emit({ type: "blueprint_patch", path: p, value: p.split(".").reduce<unknown>((o, k) => (o as Record<string, unknown>)?.[k], data), source: ctx.source });
   for (const p of skipped) ctx.emit({ type: "skipped_locked", path: p });
   return { ok: true, saved: applied, skipped_locked: skipped, rejected_not_from_owner: rejected };
+}
+
+const SALES_NOTE_KEYS = ["who_buys", "why_they_buy", "hesitations", "proof", "next_step", "next_step_how"] as const;
+const NEXT_STEPS = ["pay", "order", "register", "visit", "demo", "callback", "whatsapp_details"];
+
+async function saveSalesNotes(args: Record<string, unknown>, ctx: ToolContext): Promise<Result> {
+  if (ctx.agent.type !== "sales") return { ok: false, error: "only for sales agents" };
+  const notes: Record<string, string> = {};
+  const rejected: string[] = [];
+  for (const k of SALES_NOTE_KEYS) {
+    const v = args[k];
+    if (typeof v !== "string" || !v.trim()) continue;
+    const val = v.replace(/\s+/g, " ").trim().slice(0, 600);
+    if (k === "next_step" && !NEXT_STEPS.includes(val)) { rejected.push(k); continue; }
+    // Numbers (results, prices, years, counts) must come from the owner's words or documents.
+    if ([...val.matchAll(/\d[\d,]*(?:\.\d+)?/g)].some((m) => !ctx.provenance.hasNumber(Number(m[0].replace(/,/g, ""))))) { rejected.push(k); continue; }
+    notes[k] = val;
+  }
+  if (!Object.keys(notes).length) return { ok: rejected.length === 0, saved: [], rejected_not_from_owner: rejected };
+  return { ...(await updateBlueprint({ sales: notes }, ctx)), rejected_not_from_owner: rejected };
 }
 
 async function upsertCatalog(args: Record<string, unknown>, ctx: ToolContext): Promise<Result> {

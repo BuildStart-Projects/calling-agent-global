@@ -6,6 +6,7 @@ import { FIXED, fill } from "./fixed-messages.ts";
 import type { AgentConfigPayload } from "./engine.ts";
 import { CALLING_TOOL_DECLARATIONS } from "./runtime-tools.ts";
 import { spokenStyleBlock, spokenStyleNotes } from "./spoken-style.ts";
+import { nextStepLabel, renderPlaybookBlock } from "./sales-playbook.ts";
 
 const DAY_ORDER = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
 const DAY_LABEL: Record<string, string> = { mon: "Mon", tue: "Tue", wed: "Wed", thu: "Thu", fri: "Fri", sat: "Sat", sun: "Sun" };
@@ -100,7 +101,7 @@ export function knowledgeBlocks(c: CompileContext, channel: "calling" | "messagi
   return {
     business_info_block: info || "(no business details yet)",
     hours_block: hours,
-    catalog_heading: c.agent.type === "order" ? "Products" : "Services",
+    catalog_heading: c.agent.type === "order" ? "Products" : c.agent.type === "sales" ? "Products & services" : "Services",
     catalog_block: catalogLines.join("\n"),
     faq_block: faqLines.join("\n"),
     policies_block: policies,
@@ -138,6 +139,9 @@ function sharedVars(c: CompileContext, channelCfg: any) {
     is_home_services: c.agent.industry_key === "home_services",
     has_booking_tools: c.agent.type === "booking",
     has_order_tools: c.agent.type === "order",
+    // Sales agents only (templates show these inside {{#is_sales}} blocks; other types render unchanged).
+    is_sales: c.agent.type === "sales",
+    next_step_label: c.agent.type === "sales" ? nextStepLabel(c.blueprint.sales_playbook, c.blueprint.sales) : "",
   };
 }
 
@@ -186,7 +190,8 @@ export async function compileCalling(db: SupabaseClient, c: CompileContext) {
   const prompt = render(base.body, {
     ...vars, ...knowledgeBlocks(c, "calling", 24_000),
     type_objective: t.objective, type_flow: t.flow,
-    spoken_style_block: spokenStyleBlock(lang, languageName(c, lang)),
+    spoken_style_block: spokenStyleBlock(lang, languageName(c, lang), { sales: c.agent.type === "sales" }),
+    sales_playbook_block: c.agent.type === "sales" ? renderPlaybookBlock(c.blueprint.sales_playbook, 3500) : "",
     off_topic_reply: c.calling?.off_topic_reply ?? fill(FIXED.agent_off_topic, { business_name: vars.business_name }),
     handoff_caller_line: c.calling?.handoff_caller_line ?? FIXED.handoff_caller_line,
   });
@@ -200,6 +205,7 @@ export async function compileMessaging(db: SupabaseClient, c: CompileContext) {
   const prompt = render(base.body, {
     ...vars, ...knowledgeBlocks(c, "messaging", 40_000),
     type_objective: t.objective, type_flow: t.flow,
+    sales_playbook_block: c.agent.type === "sales" ? renderPlaybookBlock(c.blueprint.sales_playbook, 5000) : "",
     emoji_rule: EMOJI_RULE[c.messaging?.emoji_level ?? "light"],
     welcome_message: c.messaging?.welcome_message ?? "",
   });

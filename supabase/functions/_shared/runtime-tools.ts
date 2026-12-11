@@ -68,9 +68,41 @@ const BASE_TOOLS: ToolDecl[] = [
   },
 ];
 
+/** Sales agents: capture_lead also records what was learned about the customer (other types are unchanged). */
+const SALES_CAPTURE_LEAD: ToolDecl = {
+  name: "capture_lead",
+  description: "Record the customer for the team to follow up: when they agree to the next step, when they are interested but not ready, " +
+    "or when they ask something you can't answer. Call it once you know what they need (update it if things change).",
+  parameters: {
+    type: "object",
+    properties: {
+      intent: { type: "string", enum: ["ready_to_buy", "interested", "not_now", "question", "callback"], description: "ready_to_buy: agreed to the next step; interested: wants it but not yet; not_now: not interested now; question: something you couldn't answer; callback: wants a call back" },
+      summary: { type: "string", description: "One or two sentences in English: who they are, what they need and what was agreed" },
+      details: {
+        type: "object",
+        description: "What you learned, in English",
+        properties: {
+          customer_type: { type: "string", description: "Which customer type from the playbook they match, if any" },
+          main_problem: { type: "string", description: "Their main need or problem, in a few words" },
+          objection: { type: "string", description: "Their main doubt, if any" },
+          stage_reached: { type: "string", enum: ["understanding", "pitched", "handling_doubts", "agreed_next_step", "not_interested"] },
+          next_step: { type: "string", description: "The next step agreed and when, if any" },
+          preferred_time: { type: "string", description: "When they want to be contacted, if they said" },
+        },
+      },
+      urgency: { type: "string", enum: ["low", "normal", "high"] },
+    },
+    required: ["intent", "summary"],
+  },
+};
+
+function baseToolsFor(type: string): ToolDecl[] {
+  return type === "sales" ? BASE_TOOLS.map((t) => (t.name === "capture_lead" ? SALES_CAPTURE_LEAD : t)) : BASE_TOOLS;
+}
+
 /** Gemini Live functionDeclarations sent to the engine (agent config `tools`). end_call is engine built-in. */
 export function toolsForType(type: string): ToolDecl[] {
-  return [...BASE_TOOLS, ...(type === "booking" ? BOOKING_TOOLS : type === "order" ? ORDER_TOOLS : [])];
+  return [...baseToolsFor(type), ...(type === "booking" ? BOOKING_TOOLS : type === "order" ? ORDER_TOOLS : [])];
 }
 
 export function CALLING_TOOL_DECLARATIONS(type: string): ToolDecl[] {

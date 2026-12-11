@@ -12,7 +12,7 @@ import { useAuth } from "@/features/auth/AuthProvider";
 import { cn } from "@/lib/utils";
 import { StartCampaignButton } from "@/features/campaigns/StartCampaignDialog";
 
-type Lead = { id: string; intent: string; summary: string | null; status: "new" | "contacted" | "qualified" | "won" | "lost"; urgency: "low" | "normal" | "high"; source: string; created_at: string; contact_id: string | null; contact: { name: string | null; phone_e164: string | null } | null };
+type Lead = { id: string; intent: string; summary: string | null; details: Record<string, unknown> | null; status: "new" | "contacted" | "qualified" | "won" | "lost"; urgency: "low" | "normal" | "high"; source: string; created_at: string; contact_id: string | null; contact: { name: string | null; phone_e164: string | null } | null };
 const STAGES: Lead["status"][] = ["new", "contacted", "qualified", "won", "lost"];
 const URGENCY: Record<Lead["urgency"], string> = { high: "bg-destructive/10 text-destructive", normal: "bg-muted text-muted-foreground", low: "bg-muted text-muted-foreground" };
 
@@ -57,6 +57,7 @@ export default function LeadsPage() {
                     <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">{l.source === "call" ? <Phone className="h-3 w-3" /> : <MessageCircle className="h-3 w-3" />}{formatDistanceToNow(new Date(l.created_at), { addSuffix: true })}</span>
                   </div>
                   {l.summary && <p className="mt-1 text-sm text-muted-foreground">{l.summary}</p>}
+                  <LeadDetails details={l.details} />
                 </div>
                 <div className="flex items-center gap-2">
                   {l.contact?.phone_e164 && <a href={`https://wa.me/${l.contact.phone_e164.replace(/\D/g, "")}`} target="_blank" rel="noreferrer" className="rounded-lg border px-3 py-1.5 text-sm hover:bg-muted">WhatsApp</a>}
@@ -68,5 +69,21 @@ export default function LeadsPage() {
         )}
       </PageBody>
     </>
+  );
+}
+
+// Sales agents record what they learned about the customer; show it when present (other leads have none of these keys).
+const DETAIL_LABELS: Array<[string, string]> = [
+  ["customer_type", "Customer type"], ["main_problem", "Needs"], ["objection", "Doubt"], ["stage_reached", "Stage"], ["next_step", "Next step"], ["preferred_time", "Preferred time"],
+];
+function LeadDetails({ details }: { details: Record<string, unknown> | null }) {
+  const items = DETAIL_LABELS.map(([k, label]) => [label, details?.[k]] as const).filter(([, v]) => typeof v === "string" && v.trim());
+  if (!items.length) return null;
+  return (
+    <dl className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs">
+      {items.map(([label, v]) => (
+        <div key={label} className="flex gap-1"><dt className="text-muted-foreground">{label}:</dt><dd className="first-letter:uppercase">{String(v).replace(/_/g, " ")}</dd></div>
+      ))}
+    </dl>
   );
 }

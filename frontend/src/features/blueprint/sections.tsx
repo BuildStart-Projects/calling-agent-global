@@ -130,7 +130,7 @@ export function CatalogSection({ k, flash }: { k: Knowledge; flash: Flash }) {
   const [deleting, setDeleting] = useState<CatalogItem | null>(null);
   const businessCurrency = useBusinessCurrency(k);
   const kind: "service" | "product" = k.agent.type === "order" ? "product" : "service";
-  const label = kind === "service" ? "Services" : "Products";
+  const label = k.agent.type === "sales" ? "Products & services" : kind === "service" ? "Services" : "Products";
 
   const remove = async () => {
     if (!deleting) return;

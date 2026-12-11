@@ -11,6 +11,7 @@ import { supabase } from "@/lib/supabase";
 import type { Knowledge } from "@/features/knowledge/useAgentKnowledge";
 import { ReadinessRing } from "./fields";
 import { AvailabilitySection, BusinessSection, CatalogSection, FaqPolicySection, ToneSelect } from "./sections";
+import { SalesPlaybookSection } from "./SalesPlaybookSection";
 
 type Props = {
   k: Knowledge | undefined;
@@ -22,6 +23,7 @@ type Props = {
 const TAB_FOR_PATH: Record<string, string> = {
   business: "business", handoff_phone: "business", collect_fields: "business", goal: "business", tone: "business", notes: "business",
   catalog: "catalog", availability: "availability", hours: "business", faqs: "faqs", policies: "faqs",
+  sales: "playbook", sales_playbook: "playbook",
 };
 
 export function BlueprintPanel({ k, patchedPaths, readiness, onOpenVoice }: Props) {
@@ -58,8 +60,9 @@ export function BlueprintPanel({ k, patchedPaths, readiness, onOpenVoice }: Prop
   const score = readiness?.score ?? k.readiness;
   const missing = readiness?.missing ?? [];
   const isBooking = k.agent.type === "booking";
-  const catalogLabel = k.agent.type === "order" ? "Products" : "Services";
-  const tabNames: Record<string, string> = { business: "Business", catalog: catalogLabel, availability: "Availability", faqs: "FAQs & Policies" };
+  const isSales = k.agent.type === "sales";
+  const catalogLabel = k.agent.type === "order" ? "Products" : isSales ? "Products & services" : "Services";
+  const tabNames: Record<string, string> = { business: "Business", catalog: catalogLabel, availability: "Availability", faqs: "FAQs & Policies", playbook: "Sales playbook" };
 
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -82,7 +85,7 @@ export function BlueprintPanel({ k, patchedPaths, readiness, onOpenVoice }: Prop
       <Tabs value={tab} onValueChange={(v) => { setTab(v); setUserTouched(Date.now()); }} className="flex min-h-0 flex-1 flex-col">
         <div className="border-b px-3">
           <TabsList className="h-11 w-full justify-start gap-1 overflow-x-auto bg-transparent p-0">
-            {["business", "catalog", ...(isBooking ? ["availability"] : []), "faqs", "calling", "messaging"].map((t) => (
+            {["business", "catalog", ...(isBooking ? ["availability"] : []), ...(isSales ? ["playbook"] : []), "faqs", "calling", "messaging"].map((t) => (
               <TabsTrigger key={t} value={t} className="relative h-11 rounded-none border-b-2 border-transparent px-3 data-[state=active]:border-brand-500 data-[state=active]:bg-transparent data-[state=active]:shadow-none">
                 {tabNames[t] ?? (t === "calling" ? "Calling Agent" : "Messaging Agent")}
                 {updatedLabel.includes(t) && <span className="absolute right-1 top-2 h-1.5 w-1.5 rounded-full bg-brand-500" />}
@@ -95,6 +98,7 @@ export function BlueprintPanel({ k, patchedPaths, readiness, onOpenVoice }: Prop
             <TabsContent value="business" className="mt-0"><BusinessSection k={k} flash={flash} /></TabsContent>
             <TabsContent value="catalog" className="mt-0"><CatalogSection k={k} flash={flash} /></TabsContent>
             {isBooking && <TabsContent value="availability" className="mt-0"><AvailabilitySection k={k} flash={flash} /></TabsContent>}
+            {isSales && <TabsContent value="playbook" className="mt-0"><SalesPlaybookSection k={k} flashStamp={flash.sales_playbook} /></TabsContent>}
             <TabsContent value="faqs" className="mt-0"><FaqPolicySection k={k} flash={flash} /></TabsContent>
             <TabsContent value="calling" className="mt-0"><CallingTab k={k} onOpenVoice={onOpenVoice} /></TabsContent>
             <TabsContent value="messaging" className="mt-0"><MessagingTab k={k} /></TabsContent>

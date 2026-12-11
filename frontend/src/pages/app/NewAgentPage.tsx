@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { motion } from "framer-motion";
-import { ArrowRight, CalendarCheck, Loader2, MessageCircleQuestion, ShoppingBag } from "lucide-react";
+import { ArrowRight, CalendarCheck, Loader2, ShoppingBag, TrendingUp } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -11,7 +11,7 @@ import type { AgentType } from "@/app/nav";
 
 const TYPES: Array<{ type: AgentType; title: string; promise: string; examples: string[]; icon: typeof CalendarCheck; badge?: string }> = [
   { type: "booking", title: "Booking Agent", promise: "Books appointments into your real availability.", examples: ["Salons & spas", "Clinics & dental", "Home-service visits"], icon: CalendarCheck, badge: "Most popular" },
-  { type: "inquiry", title: "Inquiry Agent", promise: "Answers questions and turns interest into leads.", examples: ["Electricians & plumbers", "Agencies", "Real estate"], icon: MessageCircleQuestion },
+  { type: "sales", title: "Sales Agent", promise: "Understands each caller and pitches what fits them.", examples: ["Courses & coaching", "Real estate & vehicles", "Services & agencies"], icon: TrendingUp },
   { type: "order", title: "Order Agent", promise: "Takes complete, correctly priced orders.", examples: ["Restaurants & bakeries", "Florists", "Shops"], icon: ShoppingBag },
 ];
 

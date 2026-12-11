@@ -1,6 +1,6 @@
 // Blueprint helpers: required-field readiness per agent type, compact rendering, locks.
 
-export type AgentType = "booking" | "inquiry" | "order";
+export type AgentType = "booking" | "sales" | "order";
 
 export type Blueprint = {
   business?: { name?: string; industry?: string; description?: string; address?: string; service_area?: string; website?: string; timezone?: string; currency?: string };
@@ -12,6 +12,10 @@ export type Blueprint = {
   notes?: string;
   emergency_rule?: string;
   response_time?: string;
+  /** Sales agents: the owner's own answers about customers (see sales-playbook.ts SalesNotes). */
+  sales?: { who_buys?: string; why_they_buy?: string; hesitations?: string; proof?: string; next_step?: string; next_step_how?: string };
+  /** Sales agents: AI-drafted, owner-editable playbook (see sales-playbook.ts SalesPlaybook). */
+  sales_playbook?: { customer_types?: unknown[]; meta?: { status?: string } } & Record<string, unknown>;
 };
 
 export type KnowledgeSnapshot = {
@@ -29,7 +33,6 @@ const has = (s?: string | null) => Boolean(s && s.trim());
 const basics: Req = { key: "business", label: "business name and what it does", weight: 20, done: (k) => has(k.blueprint.business?.name) && (has(k.blueprint.business?.description) || has(k.blueprint.business?.industry)) };
 const handoff: Req = { key: "handoff", label: "handoff phone number", weight: 15, done: (k) => has(k.handoffPhone) };
 const area: Req = { key: "area", label: "location or service area", weight: 10, done: (k) => has(k.blueprint.business?.address) || has(k.blueprint.business?.service_area) };
-const hours: Req = { key: "hours", label: "opening hours or service area", weight: 10, done: (k) => Object.keys(k.blueprint.hours ?? {}).length > 0 || has(k.blueprint.business?.service_area) };
 
 export const REQUIREMENTS: Record<AgentType, Req[]> = {
   booking: [
@@ -40,12 +43,12 @@ export const REQUIREMENTS: Record<AgentType, Req[]> = {
     area,
     handoff,
   ],
-  inquiry: [
+  sales: [
     basics,
-    { key: "offerings", label: "offerings with prices or ranges", weight: 20, done: (k) => k.catalog.length > 0 },
-    { key: "faqs", label: "top customer questions", weight: 20, done: (k) => k.faqs.length >= 2 },
-    { key: "goal", label: "goal and details to collect", weight: 15, done: (k) => has(k.blueprint.goal) && (k.blueprint.collect_fields?.length ?? 0) > 0 },
-    hours,
+    { key: "offerings", label: "products or services with prices", weight: 20, done: (k) => k.catalog.length > 0 },
+    { key: "customers", label: "who your customers are and why they buy", weight: 20, done: (k) => has(k.blueprint.sales?.who_buys) && has(k.blueprint.sales?.why_they_buy) },
+    { key: "next_step", label: "the next step for interested customers", weight: 15, done: (k) => has(k.blueprint.sales?.next_step) },
+    { key: "doubts", label: "common questions or doubts and your answers", weight: 10, done: (k) => k.faqs.length >= 2 || has(k.blueprint.sales?.hesitations) },
     handoff,
   ],
   order: [
@@ -59,7 +62,7 @@ export const REQUIREMENTS: Record<AgentType, Req[]> = {
 };
 
 export function readiness(type: AgentType, k: KnowledgeSnapshot): { score: number; missing: string[] } {
-  const reqs = REQUIREMENTS[type];
+  const reqs = REQUIREMENTS[type] ?? REQUIREMENTS.sales; // unknown type (e.g. mid-deploy): never crash
   let score = 0;
   const missing: string[] = [];
   for (const r of reqs) {
@@ -85,6 +88,8 @@ export function compactBlueprint(k: KnowledgeSnapshot): string {
   if (b.goal) lines.push(`goal: ${b.goal}`);
   if (b.tone) lines.push(`tone: ${b.tone}`);
   if (b.notes) lines.push(`notes: ${b.notes}`);
+  if (b.sales && Object.keys(b.sales).length) lines.push(`sales notes: ${JSON.stringify(b.sales)}`);
+  if (b.sales_playbook) lines.push(`sales playbook: ${b.sales_playbook.customer_types?.length ?? 0} customer type(s), ${b.sales_playbook.meta?.status === "approved" ? "approved by the owner" : "draft"} (the owner edits it in the Sales playbook tab)`);
   lines.push(`handoff_phone: ${k.handoffPhone ?? "(not set)"}`);
   lines.push(`availability: ${k.availabilityDays ? `${k.availabilityDays} day(s) configured` : "(not set)"}`);
   lines.push(`catalog (${k.catalog.length}):`);

@@ -24,9 +24,23 @@ export type BlueprintData = {
     pickup?: { enabled?: boolean; address?: string };
   };
   collect_fields?: string[]; goal?: string; tone?: string; notes?: string; response_time?: string;
+  /** Sales agents: the owner's answers about customers, and the AI-drafted sales playbook. */
+  sales?: { who_buys?: string; why_they_buy?: string; hesitations?: string; proof?: string; next_step?: string; next_step_how?: string };
+  sales_playbook?: SalesPlaybook;
+};
+export type NextStepAction = "pay" | "order" | "register" | "visit" | "demo" | "callback" | "whatsapp_details";
+export type SalesPlaybook = {
+  customer_types: Array<{ name: string; how_to_spot: string; problems: string[]; pitch_points: string[] }>;
+  discovery_questions: string[];
+  objections: Array<{ objection: string; answer: string }>;
+  proof: string[];
+  offer: string | null;
+  next_step: { action: NextStepAction; how: string };
+  never_say: string[];
+  meta?: { status?: "draft" | "approved"; source?: "ai" | "user"; generated_at?: string; edited_at?: string; approved_at?: string };
 };
 export type AgentDetail = {
-  id: string; workspace_id: string; name: string; type: "booking" | "inquiry" | "order"; status: "draft" | "ready" | "live" | "paused";
+  id: string; workspace_id: string; name: string; type: "booking" | "sales" | "order"; status: "draft" | "ready" | "live" | "paused";
   handoff_phone_e164: string | null; handoff_verified_at: string | null; wa_phone: string | null; wa_status: string; industry_key: string | null;
 };
 export type DocumentRow = { id: string; filename: string; status: "uploaded" | "extracting" | "ready" | "failed"; digest_summary: string | null; created_at: string; error: string | null };

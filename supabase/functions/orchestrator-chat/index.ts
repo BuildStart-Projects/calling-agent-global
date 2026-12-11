@@ -22,7 +22,7 @@ const Body = z.object({
   attachment_ids: z.array(z.string().uuid()).max(5).optional(),
 });
 
-const TYPE_LABEL: Record<AgentType, string> = { booking: "Booking Agent", inquiry: "Inquiry Agent", order: "Order Agent" };
+const TYPE_LABEL: Record<AgentType, string> = { booking: "Booking Agent", sales: "Sales Agent", order: "Order Agent" };
 
 serveHandler("orchestrator-chat", async (req, { requestId }) => {
   if (req.method !== "POST") throw new HttpError(405, "method", "POST only");
@@ -149,7 +149,8 @@ async function runTurn(a: TurnArgs) {
     const allowQuestion = !onboarding || (!completed && remaining > 0);
     const allowFinish = onboarding && !completed;
     const actionNames = Object.keys(ORCHESTRATOR_TOOLS).filter((n) =>
-      !["ask_question", "finish_onboarding", "decline_off_topic"].includes(n) && !(n === "set_availability" && agent.type !== "booking"));
+      !["ask_question", "finish_onboarding", "decline_off_topic"].includes(n) && !(n === "set_availability" && agent.type !== "booking") &&
+      !(n === "save_sales_notes" && agent.type !== "sales"));
     const system = (await buildSystemPrompt(db, { agent, workspace, session, snapshot, missing: ready.missing, questionsAsked, remaining, completed }))
       + "\n" + PROTOCOL(actionSpecText(actionNames), allowQuestion, allowFinish);
 
@@ -270,7 +271,7 @@ async function buildSystemPrompt(db: TurnArgs["db"], p: {
   const vars = {
     max_questions: p.session.max_questions, questions_asked: p.questionsAsked, questions_remaining: p.remaining,
     workspace_currency: p.snapshot.blueprint.business?.currency ?? p.workspace.currency, workspace_timezone: p.workspace.timezone, workspace_country_name: countryName,
-    agent_type_label: TYPE_LABEL[p.agent.type as AgentType], is_booking: p.agent.type === "booking",
+    agent_type_label: TYPE_LABEL[p.agent.type as AgentType] ?? "Agent", is_booking: p.agent.type === "booking", is_sales: p.agent.type === "sales",
     missing_required: p.missing.length ? p.missing.join("; ") : "none — everything required is in place",
     locked_fields: p.snapshot.lockedFields.join(", ") || "none",
     blueprint_compact: compactBlueprint(p.snapshot),

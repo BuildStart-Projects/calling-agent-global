@@ -357,12 +357,14 @@ function exampleLines(s: SpokenStyle, max: number) {
 }
 
 /** The calling prompt section: the rules for every language, plus notes and examples for the agent's language. */
-export function spokenStyleBlock(code: string | null | undefined, languageName: string): string {
+export function spokenStyleBlock(code: string | null | undefined, languageName: string, opts: { sales?: boolean } = {}): string {
   const s = spokenStyle(code);
   const lines = [
     "SPEAK LIKE A REAL PERSON (this decides how every sentence sounds)",
-    `- Talk the way people really speak ${languageName} in everyday life, like a friendly local receptionist on the phone. Never use written, formal, textbook, news-style or translated-sounding language. If a sentence sounds like it was written to be read, say it the simpler spoken way.`,
-    "- The business information below is your notes, not a script. Never read it out. Answer only what was asked, in your own simple words, in one or two short sentences, and offer more only if they want it.",
+    `- Talk the way people really speak ${languageName} in everyday life, like a friendly local ${opts.sales ? "advisor" : "receptionist"} on the phone. Never use written, formal, textbook, news-style or translated-sounding language. If a sentence sounds like it was written to be read, say it the simpler spoken way.`,
+    opts.sales
+      ? "- The business information and sales playbook below are your notes, not a script. Never read them out. Answer what they asked in one or two short sentences in your own simple words, then link it to what they need or ask one short question. Never list everything."
+      : "- The business information below is your notes, not a script. Never read it out. Answer only what was asked, in your own simple words, in one or two short sentences, and offer more only if they want it.",
     "- Use the everyday words people actually use, including the English words locals normally mix in (for products, services, prices, payments, technology). Keep names, prices, dates and times exactly right.",
     "- React like a person: a short natural acknowledgement (the local way of saying \"ok\", \"sure\", \"got it\") is fine. Don't start every reply the same way, and don't repeat back everything the caller said.",
     "- Say numbers, prices, dates and times the way people say them out loud. Never read symbols, links, emojis, bullet points or formatting.",
