@@ -19,6 +19,8 @@ export type ElevenLabsSettings = {
   tts_model?: string;
   llm?: string;
   reasoning_effort?: string;
+  /** "fast" = ElevenLabs' priority LLM tier (lower latency, higher token price). */
+  service_tier?: "standard" | "fast";
   temperature?: number;
   asr_quality?: string;
   turn_timeout?: number;
@@ -220,6 +222,7 @@ export async function agentBody(db: SupabaseClient, ctx: CompileContext, calling
             llm: settings.llm ?? "gemini-3.8-flash",
             temperature: settings.temperature ?? 0.4,
             reasoning_effort: settings.reasoning_effort ?? "low",
+            service_tier: settings.service_tier === "fast" ? "fast" : "standard",
             backup_llm_config: { preference: "default" },
           },
         },

@@ -433,6 +433,7 @@ function validateSetting(key: string, v: Record<string, unknown>) {
     const inRange = (x: unknown, lo: number, hi: number) => x === undefined || (typeof x === "number" && x >= lo && x <= hi);
     if (!inRange(ex.stability, 0, 1) || !inRange(ex.similarity_boost, 0, 1) || !inRange(ex.speed, 0.7, 1.2) || !inRange(v.temperature, 0, 1)) throw new HttpError(400, "invalid", "Stability and similarity are 0–1, speed 0.7–1.2, temperature 0–1.");
     if (typeof v.llm !== "string" || !/^[a-z0-9.:_-]{3,60}$/i.test(v.llm)) throw new HttpError(400, "invalid", "LLM id looks wrong.");
+    if (v.service_tier !== undefined && !["standard", "fast"].includes(String(v.service_tier))) throw new HttpError(400, "invalid", "LLM tier must be standard or fast.");
   }
   if (key === "models") for (const [k, x] of Object.entries(v)) if (typeof x !== "string" || !/^[a-z0-9./:-]{3,80}$/i.test(x)) throw new HttpError(400, "invalid", `Model id for ${k} looks wrong.`);
 }

@@ -5,6 +5,7 @@ import { Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -67,6 +68,12 @@ export function SettingsPage() {
           <F label="Speed (0.7–1.2)"><Input type="number" step="0.05" min={0.7} max={1.2} value={Number(ex.speed ?? 1)} onChange={(e) => setEx("speed", Number(e.target.value))} /></F>
           <F label="LLM (thinking)"><Input value={String(el.llm ?? "")} onChange={(e) => set("elevenlabs", "llm", e.target.value)} className="font-mono text-xs" /></F>
           <F label="Reasoning effort"><Input value={String(el.reasoning_effort ?? "")} onChange={(e) => set("elevenlabs", "reasoning_effort", e.target.value)} className="font-mono text-xs" /></F>
+          <F label="LLM tier (fast = lower latency, costs more)">
+            <Select value={el.service_tier === "fast" ? "fast" : "standard"} onValueChange={(v) => set("elevenlabs", "service_tier", v)}>
+              <SelectTrigger><SelectValue /></SelectTrigger>
+              <SelectContent><SelectItem value="standard">Standard</SelectItem><SelectItem value="fast">Fast</SelectItem></SelectContent>
+            </Select>
+          </F>
           <F label="Gemini fallback voice (if ElevenLabs is down)"><Input value={String(el.fallback_gemini_voice ?? "")} onChange={(e) => set("elevenlabs", "fallback_gemini_voice", e.target.value)} /></F>
           <F label="Temperature"><Input type="number" step="0.05" min={0} max={1} value={Number(el.temperature ?? 0.4)} onChange={(e) => set("elevenlabs", "temperature", Number(e.target.value))} /></F>
         </div>
