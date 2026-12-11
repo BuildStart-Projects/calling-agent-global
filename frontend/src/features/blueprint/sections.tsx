@@ -421,7 +421,7 @@ export function ToneSelect({ k }: { k: Knowledge }) {
   const qc = useQueryClient();
   return (
     <Select value={k.blueprint.tone ?? "friendly"} onValueChange={async (v) => {
-      await supabase.rpc("update_blueprint_field", { p_agent: k.agent.id, p_path: "tone", p_value: JSON.stringify(v) });
+      await supabase.rpc("update_blueprint_field", { p_agent: k.agent.id, p_path: "tone", p_value: v });
       qc.invalidateQueries({ queryKey: ["knowledge", k.agent.id] });
     }}>
       <SelectTrigger className="h-9 w-44"><SelectValue /></SelectTrigger>

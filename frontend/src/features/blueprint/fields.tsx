@@ -83,7 +83,7 @@ export function InlineField({ agentId, path, label, value, meta, multiline, plac
   const save = async () => {
     if (draft === (value ?? "")) { setEditing(false); return; }
     setSaving(true);
-    const { error } = await supabase.rpc("update_blueprint_field", { p_agent: agentId, p_path: path, p_value: draft.trim() ? JSON.stringify(draft.trim()) : null });
+    const { error } = await supabase.rpc("update_blueprint_field", { p_agent: agentId, p_path: path, p_value: draft.trim() || null });
     setSaving(false);
     if (error) { toast.error("Couldn't save. Please try again."); return; }
     setEditing(false);
