@@ -16,6 +16,7 @@ import { cn } from "@/lib/utils";
 import { SetupShell } from "@/features/setup/SetupShell";
 import { useCatalogs, useChannelConfigs, useSaveChannel, type ChannelConfig } from "@/features/setup/hooks";
 import { useAgentKnowledge } from "@/features/knowledge/useAgentKnowledge";
+import { useAuth } from "@/features/auth/AuthProvider";
 
 const STYLES: Array<{ key: ChannelConfig["persona_style"]; label: string; hint: string }> = [
   { key: "friendly", label: "Friendly & warm", hint: "A natural smile in the voice" },
@@ -39,6 +40,7 @@ export default function VoicePage() {
   const { data: catalogs } = useCatalogs();
   const { data: cfg } = useChannelConfigs(id);
   const { data: k } = useAgentKnowledge(id);
+  const { isLocal } = useAuth();
   const save = useSaveChannel(id);
   const calling = cfg?.calling;
 
@@ -112,7 +114,13 @@ export default function VoicePage() {
   }, [language, sample]);
 
   const wc = words(sample, language ?? "en");
-  const voices = useMemo(() => (catalogs?.voices ?? []).filter((v) => filter === "all" || v.tags.includes(filter)), [catalogs, filter]);
+  // ElevenLabs voices (Yasiru) are for local accounts only; when available, local accounts see only those.
+  const elVoices = useMemo(() => (isLocal ? (catalogs?.voices ?? []).filter((v) => v.tags.includes("elevenlabs")) : []), [catalogs, isLocal]);
+  const voices = useMemo(() => elVoices.length ? elVoices
+    : (catalogs?.voices ?? []).filter((v) => !v.tags.includes("elevenlabs") && (filter === "all" || v.tags.includes(filter))), [catalogs, filter, elVoices]);
+  useEffect(() => {
+    if (elVoices.length && voice && !elVoices.some((v) => v.name === voice)) setVoice(elVoices[0].name);
+  }, [elVoices, voice]);
   const langLabel = catalogs?.languages.find((l) => l.code === language);
 
   const play = async (name: string) => {
@@ -198,11 +206,11 @@ export default function VoicePage() {
       <div className="mt-8">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <Label>Voice</Label>
-          <div className="flex flex-wrap gap-1.5">
+          {!elVoices.length && <div className="flex flex-wrap gap-1.5">
             {FILTERS.map((f) => (
               <button key={f} onClick={() => setFilter(f)} className={cn("rounded-full px-3 py-1 text-xs capitalize", filter === f ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground hover:text-foreground")}>{f}</button>
             ))}
-          </div>
+          </div>}
         </div>
         <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
           {voices.map((v, i) => {

@@ -22,7 +22,7 @@ const Pack = z.object({
   id: z.string().uuid().optional(), name: z.string().min(1).max(40), credits: z.number().positive().max(1_000_000), price_minor: money.refine((v) => v > 0),
   currency: z.string().length(3).default("USD"), validity_days: z.number().int().min(1).max(1825), badge: z.string().max(30).nullable().optional(), active: z.boolean(), sort: z.number().int().min(0).max(100),
 });
-const SETTINGS = ["feature_flags", "campaign_safety", "models", "support", "orchestrator", "landline"] as const;
+const SETTINGS = ["feature_flags", "campaign_safety", "models", "support", "orchestrator", "landline", "elevenlabs"] as const;
 
 // ── Local market (reports/LOCAL_INTEGRATION.md §9) ──
 const Payment = z.object({
@@ -65,6 +65,8 @@ const Body = z.discriminatedUnion("action", [
   z.object({ action: z.literal("activate_template"), key: z.string(), version: z.number().int().min(1) }),
   z.object({ action: z.literal("set_agent_status"), agent_id: z.string().uuid(), status: z.enum(["paused", "live"]), note: z.string().max(300).optional() }),
   z.object({ action: z.literal("set_campaign_status"), campaign_id: z.string().uuid(), status: z.enum(["paused", "cancelled"]) }),
+  // Local ElevenLabs voice: per-agent provider (pilot / emergency switch back to Gemini) and emotion override.
+  z.object({ action: z.literal("set_agent_voice"), agent_id: z.string().uuid(), provider: z.enum(["elevenlabs", "gemini"]).nullable(), expressive: z.boolean().nullable() }),
 ]);
 
 serveHandler("admin-api", async (req) => {
@@ -158,6 +160,7 @@ serveHandler("admin-api", async (req) => {
       validateSetting(body.key, value);
       must(await db.from("platform_settings").upsert({ key: body.key, value, updated_by: user.id, updated_at: new Date().toISOString() }));
       await audit("setting.set", "setting", body.key, before?.value, value);
+      if (body.key === "elevenlabs") await applyElevenLabsSetting(value);
       return json(req, { value });
     }
     case "save_template": {
@@ -346,6 +349,17 @@ serveHandler("admin-api", async (req) => {
       return json(req, { state: await localState(db, ws.id), cycles: cycles.data ?? [], adjustments: adjustments.data ?? [], landline: l,
         owner_email: owner.data?.user?.email ?? null }, 200, { "Cache-Control": "no-store" });
     }
+    case "set_agent_voice": {
+      const ag = must(await db.from("agents").select("id,workspace_id").eq("id", body.agent_id).single()) as { workspace_id: string };
+      const ws = must(await db.from("workspaces").select("market").eq("id", ag.workspace_id).single()) as { market: string };
+      if (ws.market !== "local" && body.provider === "elevenlabs") throw new HttpError(409, "not_local", "The ElevenLabs voice is only for local accounts.");
+      const { data: before } = await db.from("elevenlabs_agents").select("provider_override,expressive_override").eq("agent_id", body.agent_id).maybeSingle();
+      must(await db.from("elevenlabs_agents").upsert({ agent_id: body.agent_id, provider_override: body.provider, expressive_override: body.expressive, updated_at: new Date().toISOString() }));
+      const res = await compileAgent(db, body.agent_id, { pushEngine: true }).catch((e) => ({ engineError: String(e) }));
+      await audit("agent.voice", "agent", body.agent_id, before ?? null, { provider: body.provider, expressive: body.expressive });
+      const { data: row } = await db.from("elevenlabs_agents").select("*").eq("agent_id", body.agent_id).maybeSingle();
+      return json(req, { ok: true, engine_error: (res as { engineError?: string | null }).engineError ?? null, elevenlabs: row });
+    }
     case "set_campaign_status": {
       const before = must(await db.from("campaigns").select("status,pause_reason").eq("id", body.campaign_id).single());
       if (body.status === "cancelled") await db.from("campaign_targets").update({ status: "cancelled" }).eq("campaign_id", body.campaign_id).in("status", ["queued", "notified"]);
@@ -376,13 +390,25 @@ serveHandler("admin-api", async (req) => {
     try { const { engine } = await import("../_shared/engine.ts"); await engine.landlineReload(); } catch { /* engine without landline (404) or unreachable: the 60 s refresh catches up */ }
   }
 
+  /** ElevenLabs settings saved: show/hide the Yasiru voice for local owners and re-sync every local agent. */
+  async function applyElevenLabsSetting(value: Record<string, unknown>) {
+    const names = ((value.voices ?? []) as Array<{ name?: string }>).map((v) => v.name).filter((n): n is string => Boolean(n));
+    if (names.length) must(await db.from("voices").update({ active: value.enabled_for_local === true }).in("name", names));
+    const { data: local } = await db.from("workspaces").select("id").eq("market", "local");
+    const ids = (local ?? []).map((w) => w.id);
+    if (!ids.length) return;
+    const { data: agents } = await db.from("agents").select("id").in("workspace_id", ids);
+    const agentIds = (agents ?? []).map((a) => a.id);
+    if (agentIds.length) await db.from("agent_blueprints").update({ pending_compile: true }).in("agent_id", agentIds); // the 5-minute sweep re-syncs
+  }
+
   async function activate(key: string, version: number) {
     const { data: exists } = await db.from("prompt_templates").select("id").eq("key", key).eq("version", version).maybeSingle();
     if (!exists) throw new HttpError(404, "unknown_version", "That version doesn't exist.");
     must(await db.from("prompt_templates").update({ active: false }).eq("key", key).neq("version", version));
     must(await db.from("prompt_templates").update({ active: true }).eq("key", key).eq("version", version));
     // Agents compiled from this template pick it up on their next compile; mark all for the sweep.
-    if (/^(calling|messaging)\./.test(key)) await db.from("agent_blueprints").update({ pending_compile: true }).neq("agent_id", "00000000-0000-0000-0000-000000000000");
+    if (/^(calling|messaging|elevenlabs)\./.test(key)) await db.from("agent_blueprints").update({ pending_compile: true }).neq("agent_id", "00000000-0000-0000-0000-000000000000");
   }
 });
 
@@ -399,6 +425,14 @@ function validateSetting(key: string, v: Record<string, unknown>) {
     if (typeof v.sip_domain !== "string" || !/^[a-z0-9.-]+$/i.test(v.sip_domain)) throw new HttpError(400, "invalid", "SIP domain looks wrong.");
     if (!["plus", "plain"].includes(String(v.dial_format))) throw new HttpError(400, "invalid", "dial_format must be plus or plain.");
     if (!Array.isArray(v.ice_servers)) throw new HttpError(400, "invalid", "ice_servers must be a list.");
+  }
+  if (key === "elevenlabs") {
+    if (typeof v.enabled_for_local !== "boolean") throw new HttpError(400, "invalid", "enabled_for_local must be true or false.");
+    if (!Array.isArray(v.voices) || !v.voices.every((x: any) => /^el:[a-z0-9_-]{2,30}$/.test(String(x?.name)) && /^[A-Za-z0-9]{10,40}$/.test(String(x?.voice_id)))) throw new HttpError(400, "invalid", "Each voice needs a name like el:yasiru and an ElevenLabs voice id.");
+    const ex = (v.expressive ?? {}) as Record<string, unknown>;
+    const inRange = (x: unknown, lo: number, hi: number) => x === undefined || (typeof x === "number" && x >= lo && x <= hi);
+    if (!inRange(ex.stability, 0, 1) || !inRange(ex.similarity_boost, 0, 1) || !inRange(ex.speed, 0.7, 1.2) || !inRange(v.temperature, 0, 1)) throw new HttpError(400, "invalid", "Stability and similarity are 0–1, speed 0.7–1.2, temperature 0–1.");
+    if (typeof v.llm !== "string" || !/^[a-z0-9.:_-]{3,60}$/i.test(v.llm)) throw new HttpError(400, "invalid", "LLM id looks wrong.");
   }
   if (key === "models") for (const [k, x] of Object.entries(v)) if (typeof x !== "string" || !/^[a-z0-9./:-]{3,80}$/i.test(x)) throw new HttpError(400, "invalid", `Model id for ${k} looks wrong.`);
 }

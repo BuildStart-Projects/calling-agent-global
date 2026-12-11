@@ -6,6 +6,7 @@ import { requireUser, serviceClient } from "../_shared/supabase.ts";
 import { isServiceOrCron } from "../_shared/cron.ts";
 import { engine } from "../_shared/engine.ts";
 import { stripe } from "../_shared/stripe.ts";
+import { deleteElevenLabsAgent } from "../_shared/elevenlabs.ts";
 
 const GRACE_DAYS = 30;
 const BUCKETS = ["documents", "catalog-media", "campaign-imports", "inbound-media"];
@@ -103,6 +104,7 @@ async function teardownAgent(db: SupabaseClient, agent: Record<string, any>) {
   try { for (const s of (await engine.listSessions(agent.id)).sessions ?? []) sids.add(s.id); } catch { /* engine unreachable: still continue */ }
   for (const sid of sids) { await engine.logout(sid).catch(() => null); await engine.deleteSession(sid).catch(() => null); }
   await engine.deleteAgentConfig(agent.id).catch(() => null);
+  await deleteElevenLabsAgent(db, agent.id); // local ElevenLabs voice agents only; no-op otherwise
   await db.from("agents").update({ status: "paused", pause_reason: "user", wa_status: "not_connected", wa_jid: null, engine_session_id: null }).eq("id", agent.id);
   await db.from("campaigns").update({ status: "cancelled" }).eq("agent_id", agent.id).in("status", ["draft", "scheduled", "running", "paused"]);
 }

@@ -241,6 +241,8 @@ async function onCallCompleted(db: Db, agent: Record<string, any>, env: Env) {
     outcome: callbackByTool ? "callback_scheduled" : handoffByTool ? "handoff" : tools.some((t) => t.name === "capture_lead") ? "lead" : "answered",
     campaign_target_id: d.client_ref ?? null,
     channel: d.channel === "landline" ? "landline" : "whatsapp",
+    // ElevenLabs calls (local voice) report provider, conversation id and emotion tags used; Gemini calls send nothing.
+    ...(d.voice && typeof d.voice === "object" ? { voice_meta: d.voice } : {}),
   }, { onConflict: "engine_call_id" }).select("id").single();
 
   await applyCallbackResult(db, agent, d.call_id, Number(d.duration_seconds ?? 0) > 0, call?.id ?? null, d.end_reason);

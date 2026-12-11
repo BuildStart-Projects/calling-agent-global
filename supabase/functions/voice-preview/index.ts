@@ -13,6 +13,7 @@ import { enforceRateLimit } from "../_shared/ratelimit.ts";
 import { publicUrl } from "../_shared/supabase.ts";
 import { aiGenerate, MODELS } from "../_shared/llm.ts";
 import { spokenStyleNotes } from "../_shared/spoken-style.ts";
+import { isElevenLabsVoice, loadElevenLabsSettings, previewPcm } from "../_shared/elevenlabs.ts";
 
 const Preview = z.object({
   voice: z.string().min(2).max(40),
@@ -56,6 +57,12 @@ serveHandler("voice-preview", async (req) => {
     db.from("languages").select("code,label").eq("code", language).eq("active", true).maybeSingle(),
   ]);
   if (!v || !lang) throw new HttpError(400, "invalid", "Unknown voice or language.");
+  // ElevenLabs voices (Yasiru) are for local accounts only.
+  const elVoice = isElevenLabsVoice(voice);
+  if (elVoice) {
+    const { data: ws } = await db.from("workspaces").select("market").eq("id", workspaceId!).maybeSingle();
+    if (ws?.market !== "local") throw new HttpError(400, "invalid", "Unknown voice or language.");
+  }
 
   // Replaying an already generated preview costs nothing (no new AI work).
   const hash = await sha256([voice, language, style, text.toLowerCase()].join("|"));
@@ -69,10 +76,19 @@ serveHandler("voice-preview", async (req) => {
 
   const { data: models } = await db.from("platform_settings").select("value").eq("key", "models").maybeSingle();
   const model = (models?.value?.live_preview as string) ?? "models/gemini-3.1-flash-live-preview";
-  const instruction = render((await template(db, "preview.voice")).body, { language_name: lang.label, persona_style_description: PERSONA[style] });
-  const pcm = await livePreviewPcm({ model, voice, instruction, text });
+  let wav: Uint8Array;
+  if (elVoice) {
+    const settings = await loadElevenLabsSettings(db);
+    const elv = (settings.voices ?? []).find((x) => x.name === voice);
+    if (!elv) throw new HttpError(400, "invalid", "Unknown voice or language.");
+    try { wav = pcmToWav(await previewPcm(elv.voice_id, text, language, settings), 16000); }
+    catch { throw new HttpError(502, "preview_failed", "Couldn't make the preview right now. Please try again."); }
+  } else {
+    const instruction = render((await template(db, "preview.voice")).body, { language_name: lang.label, persona_style_description: PERSONA[style] });
+    wav = pcmToWav(await livePreviewPcm({ model, voice, instruction, text }));
+  }
   const path = `cache/${hash}.wav`;
-  const up = await db.storage.from("voice-previews").upload(path, pcmToWav(pcm), { contentType: "audio/wav", upsert: true });
+  const up = await db.storage.from("voice-previews").upload(path, wav, { contentType: "audio/wav", upsert: true });
   if (up.error) throw new HttpError(500, "storage", "Couldn't save the preview.");
   await db.from("voice_preview_cache").upsert({ hash, storage_path: path, voice, language });
   await chargeUsage(db, { workspaceId, agentId, agentKind: "orchestrator", meter: "voice_preview", units: 1, refType: "voice_preview", refId: hash });

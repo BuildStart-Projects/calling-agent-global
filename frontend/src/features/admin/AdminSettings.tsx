@@ -33,6 +33,9 @@ export function SettingsPage() {
   const safety = (draft.campaign_safety ?? {}) as Record<string, string | number>;
   const models = (draft.models ?? {}) as Record<string, string>;
   const support = (draft.support ?? {}) as Record<string, string>;
+  const el = (draft.elevenlabs ?? {}) as Record<string, unknown>;
+  const ex = (el.expressive ?? {}) as Record<string, unknown>;
+  const setEx = (k: string, v: unknown) => set("elevenlabs", "expressive", { ...ex, [k]: v });
   const set = (key: string, k: string, v: unknown) => setDraft((d) => ({ ...d, [key]: { ...(d[key] ?? {}), [k]: v } }));
   const SaveBtn = ({ k }: { k: string }) => <Button size="sm" onClick={() => save(k, draft[k] ?? {})} disabled={busy === k}>{busy === k && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}Save</Button>;
   return (
@@ -54,6 +57,19 @@ export function SettingsPage() {
       <Card title="AI models" actions={<SaveBtn k="models" />}>
         <p className="mb-3 text-xs text-muted-foreground">Calling Agent voice model is configured in the Go engine. Orchestrator should stay on a mid-tier model.</p>
         <div className="grid gap-3">{Object.entries(models).map(([k, v]) => <F key={k} label={k}><Input value={v} onChange={(e) => set("models", k, e.target.value)} className="font-mono text-xs" /></F>)}</div>
+      </Card>
+      <Card title="ElevenLabs voice (local accounts only)" actions={<SaveBtn k="elevenlabs" />}>
+        <p className="mb-3 text-xs text-muted-foreground">Local agents talk through ElevenLabs (Yasiru) instead of Gemini when this is on. Global accounts are never affected. Per-agent pilot / emergency switch: Agents tab. Saving re-syncs every local agent within 5 minutes.</p>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <label className="flex items-center gap-3 text-sm sm:col-span-2"><Switch checked={el.enabled_for_local === true} onCheckedChange={(on) => set("elevenlabs", "enabled_for_local", on)} /><span className="font-medium">Use ElevenLabs for all local agents (shows Yasiru in the voice picker)</span></label>
+          <label className="flex items-center gap-3 text-sm sm:col-span-2"><Switch checked={ex.enabled !== false} onCheckedChange={(on) => setEx("enabled", on)} /><span className="font-medium">Emotion (expressive mode + tags)</span></label>
+          <F label="Stability (lower = more expressive)"><Input type="number" step="0.05" min={0} max={1} value={Number(ex.stability ?? 0.3)} onChange={(e) => setEx("stability", Number(e.target.value))} /></F>
+          <F label="Speed (0.7–1.2)"><Input type="number" step="0.05" min={0.7} max={1.2} value={Number(ex.speed ?? 1)} onChange={(e) => setEx("speed", Number(e.target.value))} /></F>
+          <F label="LLM (thinking)"><Input value={String(el.llm ?? "")} onChange={(e) => set("elevenlabs", "llm", e.target.value)} className="font-mono text-xs" /></F>
+          <F label="Reasoning effort"><Input value={String(el.reasoning_effort ?? "")} onChange={(e) => set("elevenlabs", "reasoning_effort", e.target.value)} className="font-mono text-xs" /></F>
+          <F label="Gemini fallback voice (if ElevenLabs is down)"><Input value={String(el.fallback_gemini_voice ?? "")} onChange={(e) => set("elevenlabs", "fallback_gemini_voice", e.target.value)} /></F>
+          <F label="Temperature"><Input type="number" step="0.05" min={0} max={1} value={Number(el.temperature ?? 0.4)} onChange={(e) => set("elevenlabs", "temperature", Number(e.target.value))} /></F>
+        </div>
       </Card>
       <Card title="Support contacts (shown to customers by plan)" actions={<SaveBtn k="support" />}>
         <div className="grid gap-3">

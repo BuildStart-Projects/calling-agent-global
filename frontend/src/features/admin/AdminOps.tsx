@@ -11,6 +11,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { cn } from "@/lib/utils";
+import { supabase } from "@/lib/supabase";
 import { adminApi, adminRpc, Card, DailyBars, num, Tile, usd } from "./shared";
 import { CreateLocalAccountDialog, LocalAccountPanel, SwitchMarketCard } from "./AdminLocal";
 
@@ -186,6 +187,32 @@ export function AgentsAdminPage() {
   const qc = useQueryClient();
   const [q, setQ] = useState(""); const [term, setTerm] = useState("");
   const { data, isLoading } = useQuery({ queryKey: ["admin", "agents", term], queryFn: () => adminRpc<AgentRow[]>("admin_agents", { p_q: term || null, p_limit: 200 }) });
+  // Local accounts only: which voice answers calls (ElevenLabs Yasiru or Gemini) and whether emotion is on.
+  const ids = (data ?? []).map((a) => a.id);
+  const { data: voice } = useQuery({
+    queryKey: ["admin", "agent-voice", ids],
+    enabled: ids.length > 0,
+    queryFn: async () => {
+      const wsIds = [...new Set((data ?? []).map((a) => a.workspace_id))];
+      const [ws, el] = await Promise.all([
+        supabase.from("workspaces").select("id,market").in("id", wsIds),
+        supabase.from("elevenlabs_agents").select("agent_id,el_agent_id,provider_override,expressive_override,sync_error").in("agent_id", ids),
+      ]);
+      return {
+        local: new Set((ws.data ?? []).filter((w) => w.market === "local").map((w) => w.id as string)),
+        el: new Map((el.data ?? []).map((r) => [r.agent_id as string, r as { el_agent_id: string | null; provider_override: string | null; expressive_override: boolean | null; sync_error: string | null }])),
+      };
+    },
+  });
+  const setVoice = async (a: AgentRow, provider: string | null, expressive: boolean | null) => {
+    try {
+      const res = await adminApi<{ engine_error: string | null; elevenlabs: { sync_error: string | null } | null }>({ action: "set_agent_voice", agent_id: a.id, provider, expressive });
+      if (res.elevenlabs?.sync_error) toast.error(`ElevenLabs: ${res.elevenlabs.sync_error}`);
+      else if (res.engine_error) toast.error(`Saved, but the engine wasn't updated: ${res.engine_error}`);
+      else toast.success("Voice updated");
+      qc.invalidateQueries({ queryKey: ["admin", "agent-voice"] });
+    } catch (e) { toast.error((e as Error).message); }
+  };
   const toggle = async (a: AgentRow) => {
     try { await adminApi({ action: "set_agent_status", agent_id: a.id, status: a.status === "live" ? "paused" : "live" }); toast.success(a.status === "live" ? "Paused" : "Live"); qc.invalidateQueries({ queryKey: ["admin", "agents"] }); }
     catch (e) { toast.error((e as Error).message); }
@@ -195,13 +222,30 @@ export function AgentsAdminPage() {
       <form className="flex max-w-md gap-2" onSubmit={(e) => { e.preventDefault(); setTerm(q.trim()); }}><Input placeholder="Search agent, workspace or number" value={q} onChange={(e) => setQ(e.target.value)} /><Button variant="outline"><Search className="h-4 w-4" /></Button></form>
       <div className="overflow-x-auto rounded-xl border bg-card">
         <table className="w-full text-sm">
-          <thead className="text-left text-xs text-muted-foreground"><tr className="border-b"><th className="px-4 py-2">Agent</th><th>Status</th><th>WhatsApp</th><th className="text-right">Calls 30d</th><th className="text-right">AI msgs 30d</th><th className="text-right">Credits 30d</th><th className="px-4" /></tr></thead>
-          <tbody>{isLoading ? <tr><td colSpan={7} className="p-4"><Skeleton className="h-24" /></td></tr> : (data ?? []).map((a) => (
+          <thead className="text-left text-xs text-muted-foreground"><tr className="border-b"><th className="px-4 py-2">Agent</th><th>Status</th><th>WhatsApp</th><th className="text-right">Calls 30d</th><th className="text-right">AI msgs 30d</th><th className="text-right">Credits 30d</th><th className="pl-4">Voice (local)</th><th className="px-4" /></tr></thead>
+          <tbody>{isLoading ? <tr><td colSpan={8} className="p-4"><Skeleton className="h-24" /></td></tr> : (data ?? []).map((a) => (
             <tr key={a.id} className="border-b last:border-0">
               <td className="px-4 py-2.5"><p className="font-medium">{a.name} <span className="text-xs capitalize text-muted-foreground">· {a.type}</span></p><p className="text-xs text-muted-foreground">{a.workspace_name}</p></td>
               <td className="capitalize">{a.status}</td>
               <td className="text-xs">{a.wa_status}{a.wa_phone ? ` · ${a.wa_phone}` : ""}</td>
               <td className="text-right tabular">{a.calls_30d}</td><td className="text-right tabular">{a.ai_messages_30d}</td><td className="text-right tabular">{num(a.credits_30d, 1)}</td>
+              <td className="pl-4 text-xs">{voice?.local.has(a.workspace_id) ? (() => {
+                const r = voice.el.get(a.id);
+                return (
+                  <div className="flex items-center gap-2">
+                    <Select value={r?.provider_override ?? "auto"} onValueChange={(v) => setVoice(a, v === "auto" ? null : v, r?.expressive_override ?? null)}>
+                      <SelectTrigger className="h-8 w-[150px] text-xs"><SelectValue /></SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="auto">Auto (setting)</SelectItem>
+                        <SelectItem value="elevenlabs">ElevenLabs</SelectItem>
+                        <SelectItem value="gemini">Gemini</SelectItem>
+                      </SelectContent>
+                    </Select>
+                    <label className="flex items-center gap-1"><input type="checkbox" checked={r?.expressive_override !== false} onChange={(e) => setVoice(a, r?.provider_override ?? null, e.target.checked ? null : false)} />Emotion</label>
+                    {r?.sync_error && <span className="text-destructive" title={r.sync_error}>sync error</span>}
+                  </div>
+                );
+              })() : <span className="text-muted-foreground">—</span>}</td>
               <td className="px-4 text-right">{["live", "paused"].includes(a.status) && <Button variant="ghost" size="sm" onClick={() => toggle(a)}>{a.status === "live" ? "Pause" : "Resume"}</Button>}</td>
             </tr>))}</tbody>
         </table>

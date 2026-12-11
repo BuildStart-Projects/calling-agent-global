@@ -3,6 +3,7 @@ import { compileCalling, compileMessaging, engineConfig, ensureShortTexts, loadC
 import { engine } from "./engine.ts";
 import { chargeUsage } from "./credits.ts";
 import { ensureSalesPlaybook } from "./sales-playbook-writer.ts";
+import { applyElevenLabs, isElevenLabsVoice } from "./elevenlabs.ts";
 
 /** Compiles both agents' prompts and (when the agent is registered with the engine) pushes the voice config. */
 export async function compileAgent(db: SupabaseClient, agentId: string, opts: { pushEngine?: boolean } = {}) {
@@ -37,7 +38,11 @@ export async function compileAgent(db: SupabaseClient, agentId: string, opts: { 
   const shouldPush = opts.pushEngine ?? (Boolean(ctx.agent.engine_session_id) || landlineAgent);
   if (shouldPush && Deno.env.get("ENGINE_BASE_URL")) {
     try {
-      await engine.putAgentConfig(agentId, engineConfig(ctx, calling.prompt));
+      const cfg = engineConfig(ctx, calling.prompt);
+      // Local workspaces only: ElevenLabs voice (Yasiru) when switched on. Global configs are sent exactly as before.
+      if (ctx.workspace.market === "local") await applyElevenLabs(db, ctx, calling.prompt, cfg);
+      else if (isElevenLabsVoice(cfg.voice_model)) cfg.voice_model = "Aoede"; // ElevenLabs voices are local-only
+      await engine.putAgentConfig(agentId, cfg);
       engineSynced = true;
     } catch (e) {
       engineError = (e as Error).message;
