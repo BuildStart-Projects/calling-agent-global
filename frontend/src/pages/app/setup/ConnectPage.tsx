@@ -42,7 +42,8 @@ export default function ConnectPage() {
 
   useEffect(() => {
     if (k?.agent.wa_status === "connected") setStatus({ state: "connected", phone: k.agent.wa_phone ?? undefined });
-    if (k?.agent.status === "live") setLive(true);
+    // A live agent without WhatsApp (the landline agent after a disconnect) still needs the QR step, not the "live" screen.
+    if (k?.agent.status === "live" && k.agent.wa_status === "connected") setLive(true);
   }, [k?.agent.wa_status, k?.agent.wa_phone, k?.agent.status]);
   useEffect(() => {
     alive.current = true;

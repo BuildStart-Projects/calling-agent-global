@@ -1,6 +1,6 @@
-import { Link } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
-import { Bot, Loader2, Pause, Play, Plus, Trash2 } from "lucide-react";
+import { Bot, CheckCircle2, Loader2, Pause, Play, Plus, Smartphone, Trash2, Unplug } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -25,6 +25,9 @@ export default function AgentsPage() {
   const [busy, setBusy] = useState<string | null>(null);
   const [deleting, setDeleting] = useState<AgentSummary | null>(null);
   const [confirmName, setConfirmName] = useState("");
+  const [confirmDisconnect, setConfirmDisconnect] = useState<AgentSummary | null>(null);
+  const [disconnected, setDisconnected] = useState<{ agent: AgentSummary; paused: boolean } | null>(null);
+  const navigate = useNavigate();
   const { role } = useAuth();
   const canDelete = role === "owner" || role === "admin";
   const remove = async () => {
@@ -37,6 +40,16 @@ export default function AgentsPage() {
     setBusy(a.id);
     try { await callFunction("agent-control", { agent_id: a.id, action }); toast.success(action === "pause" ? "Agent paused" : "Agent is live again"); qc.invalidateQueries({ queryKey: ["agents"] }); }
     catch (e) { toast.error((e as Error).message); } finally { setBusy(null); }
+  };
+  const disconnect = async (a: AgentSummary) => {
+    setBusy(a.id);
+    try {
+      const res = await callFunction<{ state: string; paused?: boolean }>("wa-connect", { agent_id: a.id, action: "disconnect" });
+      setConfirmDisconnect(null);
+      setDisconnected({ agent: a, paused: Boolean(res.paused) });
+      qc.invalidateQueries({ queryKey: ["agents"] });
+      qc.invalidateQueries({ queryKey: ["knowledge", a.id] });
+    } catch (e) { toast.error((e as Error).message); } finally { setBusy(null); }
   };
   return (
     <>
@@ -65,7 +78,9 @@ export default function AgentsPage() {
                   {a.status === "draft" || a.status === "ready" ? <Button size="sm" asChild><Link to={`/app/agents/${a.id}/${a.status === "draft" ? "build" : "voice"}`}>Continue setup</Link></Button> : null}
                   {a.status === "live" && <Button size="sm" variant="outline" onClick={() => setConfirmPause(a)} disabled={busy === a.id}><Pause className="mr-1 h-3.5 w-3.5" />Pause</Button>}
                   {a.status === "paused" && <Button size="sm" onClick={() => control(a, "resume")} disabled={busy === a.id}>{busy === a.id ? <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" /> : <Play className="mr-1 h-3.5 w-3.5" />}Resume</Button>}
-                  {(a.wa_status === "logged_out" || a.wa_status === "not_connected") && a.status !== "draft" && <Button size="sm" variant="outline" asChild><Link to={`/app/agents/${a.id}/connect`}>Connect WhatsApp</Link></Button>}
+                  {a.wa_status === "connected"
+                    ? canDelete && <Button size="sm" variant="outline" className="text-destructive hover:text-destructive" onClick={() => setConfirmDisconnect(a)} disabled={busy === a.id}><Unplug className="mr-1 h-3.5 w-3.5" />Disconnect WhatsApp</Button>
+                    : a.status !== "draft" && <Button size="sm" variant="outline" asChild><Link to={`/app/agents/${a.id}/connect`}><Smartphone className="mr-1 h-3.5 w-3.5" />Connect WhatsApp</Link></Button>}
                   <Button size="sm" variant="ghost" asChild><Link to={`/app/agents/${a.id}/voice`}>Voice & settings</Link></Button>
                 </div>
               </div>
@@ -83,6 +98,36 @@ export default function AgentsPage() {
           <DialogFooter>
             <Button variant="ghost" onClick={() => setDeleting(null)}>Cancel</Button>
             <Button variant="destructive" disabled={confirmName.trim() !== deleting?.name.trim() || busy === deleting?.id} onClick={remove}>{busy === deleting?.id && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}Delete agent</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+      <AlertDialog open={Boolean(confirmDisconnect)} onOpenChange={(o) => !o && busy !== confirmDisconnect?.id && setConfirmDisconnect(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Disconnect WhatsApp from {confirmDisconnect?.name}?</AlertDialogTitle>
+            <AlertDialogDescription>
+              {confirmDisconnect?.wa_phone ?? "This number"} will be unlinked from BuildStart and removed from your phone's Linked devices. The agent stops answering WhatsApp calls and messages{confirmDisconnect?.status === "live" ? " and is paused" : ""}. Your agent's knowledge, conversations and calls are kept, and you can connect WhatsApp again anytime by scanning a new QR code.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={busy === confirmDisconnect?.id}>Keep connected</AlertDialogCancel>
+            <Button variant="destructive" disabled={busy === confirmDisconnect?.id} onClick={() => confirmDisconnect && disconnect(confirmDisconnect)}>{busy === confirmDisconnect?.id && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}Disconnect WhatsApp</Button>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+      <Dialog open={Boolean(disconnected)} onOpenChange={(o) => !o && setDisconnected(null)}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader className="items-center text-center sm:text-center">
+            <CheckCircle2 className="h-12 w-12 text-success" />
+            <DialogTitle className="pt-2">Your WhatsApp number was successfully disconnected</DialogTitle>
+            <DialogDescription>
+              {disconnected?.agent.wa_phone ? `${disconnected.agent.wa_phone} is no longer linked to ${disconnected.agent.name}.` : `${disconnected?.agent.name} is no longer linked to WhatsApp.`}
+              {disconnected?.paused ? " The agent is paused until you connect WhatsApp again." : ""}
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter className="sm:justify-center">
+            <Button variant="ghost" onClick={() => setDisconnected(null)}>Close</Button>
+            <Button onClick={() => { const id = disconnected?.agent.id; setDisconnected(null); if (id) navigate(`/app/agents/${id}/connect`); }}><Smartphone className="mr-1 h-4 w-4" />Connect WhatsApp</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

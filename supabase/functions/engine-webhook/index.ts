@@ -96,6 +96,10 @@ async function upsertConversation(db: Db, agentId: string, contactId: string) {
 // ───────────────────────── events ─────────────────────────
 async function onSession(db: Db, agent: Record<string, any>, env: Env) {
   const state = env.data.state;
+  // Events from a session that's no longer the agent's (e.g. the owner just disconnected it, or already reconnected
+  // with a new one) must not undo that: no "logged out" alert after a deliberate disconnect, no wiping the new session.
+  const stale = agent.engine_session_id !== env.session_id;
+  if ((state === "logged_out" && stale) || (state === "deleted" && stale && agent.engine_session_id)) return;
   if (state === "open") {
     await db.from("agents").update({ wa_status: "connected", wa_jid: env.data.jid, wa_phone: phoneFromJid(env.data.jid) ?? agent.wa_phone, engine_session_id: env.session_id, wa_connected_at: new Date().toISOString() }).eq("id", agent.id);
   } else if (state === "logged_out") {

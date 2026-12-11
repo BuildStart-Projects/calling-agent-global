@@ -5,12 +5,13 @@ import { requireAgentAccess } from "../_shared/supabase.ts";
 import { engine } from "../_shared/engine.ts";
 import { compileAgent } from "../_shared/compile-agent.ts";
 import { notify } from "../_shared/runtime-tools.ts";
+import { isLandlineAgent } from "../_shared/landline.ts";
 
 const Body = z.object({ agent_id: z.string().uuid(), action: z.enum(["start", "status", "regenerate", "disconnect", "remove"]) });
 
 serveHandler("wa-connect", async (req) => {
   const { agent_id, action } = Body.parse(await readJson(req));
-  const { db, agent, workspace, user } = await requireAgentAccess(req, agent_id);
+  const { db, agent, workspace, user, role } = await requireAgentAccess(req, agent_id);
 
   if (action === "start") {
     if (!user.email_confirmed_at) throw new HttpError(403, "email_unverified", "Verify your email before connecting WhatsApp.");
@@ -22,21 +23,49 @@ serveHandler("wa-connect", async (req) => {
     return json(req, await currentStatus(db, { ...agent, engine_session_id: s.id }, workspace.id));
   }
   if (action === "status") return json(req, await currentStatus(db, agent, workspace.id));
+  if (action === "disconnect") {
+    if (role === "member") throw new HttpError(403, "forbidden", "Only the workspace owner or an admin can disconnect WhatsApp.");
+    return json(req, await disconnect(db, agent, workspace.id));
+  }
   if (!agent.engine_session_id) throw new HttpError(409, "no_session", "WhatsApp isn't connected yet.");
   if (action === "regenerate") {
     try { await engine.pair(agent.engine_session_id); } catch { /* already pairing */ }
     return json(req, await currentStatus(db, agent, workspace.id));
-  }
-  if (action === "disconnect") {
-    await engine.logout(agent.engine_session_id);
-    await db.from("agents").update({ wa_status: "not_connected", wa_jid: null, status: agent.status === "live" ? "paused" : agent.status, pause_reason: agent.status === "live" ? "user" : agent.pause_reason }).eq("id", agent_id);
-    return json(req, { state: "not_connected" });
   }
   // remove
   try { await engine.deleteSession(agent.engine_session_id); } catch { /* already gone */ }
   await db.from("agents").update({ engine_session_id: null, wa_status: "not_connected", wa_jid: null, wa_phone: null }).eq("id", agent_id);
   return json(req, { state: "not_connected" });
 });
+
+/**
+ * Unlinks the agent's WhatsApp number: the engine logs the device out on WhatsApp (it disappears from the phone's
+ * Linked devices), deletes its keys and its session. Only then is the agent marked as not connected. If the engine
+ * can't be reached nothing changes here, so the app never claims a number is disconnected while it's still linked.
+ */
+async function disconnect(db: any, agent: Record<string, any>, workspaceId: string) {
+  const sids = new Set<string>(agent.engine_session_id ? [agent.engine_session_id] : []);
+  const { sessions } = await engine.listSessions(agent.id).catch(() => {
+    throw new HttpError(502, "engine_unreachable", "Couldn't reach the voice engine to disconnect WhatsApp. Please try again in a moment.");
+  });
+  for (const s of sessions ?? []) sids.add(s.id);
+  for (const sid of sids) {
+    try { await engine.deleteSession(sid); }
+    catch (e) {
+      if (e instanceof HttpError && e.status === 404) continue; // already gone on the engine
+      throw new HttpError(502, "engine_unreachable", "Couldn't disconnect WhatsApp right now. Please try again in a moment.");
+    }
+  }
+  // Without WhatsApp a live agent has nothing to answer, so it's paused, except the landline agent (it keeps answering the landline).
+  const pause = agent.status === "live" && !(await isLandlineAgent(db, workspaceId, agent.id));
+  await db.from("agents").update({
+    wa_status: "not_connected", wa_jid: null, wa_phone: null, engine_session_id: null,
+    ...(pause ? { status: "paused", pause_reason: "user" } : {}),
+  }).eq("id", agent.id);
+  const number = agent.wa_phone ? ` (${agent.wa_phone})` : "";
+  await notify(db, workspaceId, "whatsapp", "WhatsApp disconnected", `${agent.name}'s WhatsApp number${number} was disconnected. Connect WhatsApp again to answer customers there.`, `/app/agents/${agent.id}/connect`);
+  return { state: "not_connected", paused: pause };
+}
 
 async function currentStatus(db: any, agent: Record<string, any>, workspaceId: string) {
   if (!agent.engine_session_id) return { state: "not_connected" };
