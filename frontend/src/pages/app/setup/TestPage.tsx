@@ -21,7 +21,11 @@ export default function TestPage() {
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const end = useRef<HTMLDivElement>(null);
-  useEffect(() => end.current?.scrollIntoView({ behavior: "smooth" }), [msgs, busy]);
+  // Braces matter: scrollIntoView returns a Promise in recent Chrome, and an effect must not return anything but a
+  // cleanup function (React would call the Promise on cleanup and crash the page).
+  useEffect(() => {
+    end.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  }, [msgs, busy]);
 
   const send = async (value?: string) => {
     const t = (value ?? text).trim();

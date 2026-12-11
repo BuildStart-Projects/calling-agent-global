@@ -26,27 +26,34 @@ export default function ConnectPage() {
   const [live, setLive] = useState(false);
   const startedAt = useRef(0);
   const timer = useRef<number>();
+  // False once the page is closed: a status check still in flight must not schedule another one after that.
+  const alive = useRef(true);
 
   const poll = useCallback(async () => {
     try {
       const s = await callFunction<Status>("wa-connect", { agent_id: id, action: "status" });
+      if (!alive.current) return;
       if (Date.now() - startedAt.current > 180_000 && s.state !== "connected") { setStatus({ state: "expired" }); return; }
       setStatus(s);
       if (s.state === "connected") { qc.invalidateQueries({ queryKey: ["knowledge", id] }); qc.invalidateQueries({ queryKey: ["agents"] }); return; }
     } catch { /* keep polling */ }
-    timer.current = window.setTimeout(poll, 2000);
+    if (alive.current) timer.current = window.setTimeout(poll, 2000);
   }, [id, qc]);
 
   useEffect(() => {
     if (k?.agent.wa_status === "connected") setStatus({ state: "connected", phone: k.agent.wa_phone ?? undefined });
     if (k?.agent.status === "live") setLive(true);
   }, [k?.agent.wa_status, k?.agent.wa_phone, k?.agent.status]);
-  useEffect(() => () => window.clearTimeout(timer.current), []);
+  useEffect(() => {
+    alive.current = true;
+    return () => { alive.current = false; window.clearTimeout(timer.current); };
+  }, []);
 
   const start = async (action: "start" | "regenerate") => {
     setStarting(true);
     try {
       const s = await callFunction<Status>("wa-connect", { agent_id: id, action });
+      if (!alive.current) return;
       startedAt.current = Date.now();
       setStatus(s);
       window.clearTimeout(timer.current);

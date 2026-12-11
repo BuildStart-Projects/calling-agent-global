@@ -3,15 +3,20 @@ import { AlertTriangle, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { isChunkLoadError, reloadForNewBuild } from "@/lib/staleBuild";
 
-type Props = { children: ReactNode };
-type State = { error: Error | null; updating: boolean };
+type Props = { children: ReactNode; /** When this changes (e.g. the URL), a shown error is cleared. */ resetKey?: string };
+type State = { error: Error | null; updating: boolean; resetKey?: string };
 
 /** Catches render errors so the app never goes blank. Stale-build chunk errors trigger one automatic reload. */
 export class AppErrorBoundary extends Component<Props, State> {
-  state: State = { error: null, updating: false };
+  state: State = { error: null, updating: false, resetKey: this.props.resetKey };
 
-  static getDerivedStateFromError(error: Error): State {
+  static getDerivedStateFromError(error: Error): Partial<State> {
     return { error, updating: isChunkLoadError(error) };
+  }
+
+  static getDerivedStateFromProps(props: Props, state: State): Partial<State> | null {
+    if (props.resetKey === state.resetKey) return null;
+    return { resetKey: props.resetKey, error: null, updating: false };
   }
 
   componentDidCatch(error: Error, info: ErrorInfo) {

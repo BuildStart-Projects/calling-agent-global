@@ -51,10 +51,20 @@ const queryClient = new QueryClient({
   defaultOptions: { queries: { staleTime: 30_000, refetchOnWindowFocus: false, retry: 1 } },
 });
 
-/** Resets the error boundary on navigation so one broken page doesn't block the rest of the app. */
+/**
+ * Two layers so the app never goes blank:
+ * - the inner boundary is re-created on every navigation (key), so one broken page doesn't block the rest of the app;
+ * - the outer one stays mounted. Errors thrown while the previous page is being removed (its unmount effects) have no
+ *   inner boundary left to catch them; without the outer one React would unmount the whole app (a blank page).
+ *   It clears itself on the next navigation.
+ */
 function RouteErrorBoundary({ children }: { children: React.ReactNode }) {
   const { pathname } = useLocation();
-  return <AppErrorBoundary key={pathname}>{children}</AppErrorBoundary>;
+  return (
+    <AppErrorBoundary resetKey={pathname}>
+      <AppErrorBoundary key={pathname}>{children}</AppErrorBoundary>
+    </AppErrorBoundary>
+  );
 }
 
 /** Public marketing/auth pages are light-only; the app follows the user's preference. */
