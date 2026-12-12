@@ -127,6 +127,17 @@ export const ORCHESTRATOR_TOOLS: Record<string, ToolSpec> = {
       },
     },
   },
+  set_calling_greeting: {
+    name: "set_calling_greeting",
+    description: "Change the first thing the Calling Agent says: its greeting. This is the only place greetings are saved; never put one in notes. If the owner gives the exact words, save them exactly as written, unchanged and complete. If they describe what they want, write it in the language of the current greeting, short and natural. Only include fields you are changing.",
+    parameters: {
+      type: "object",
+      properties: {
+        greeting: str("What the agent says first when it answers a customer's call"),
+        callback_greeting: str("What the agent says first when it calls a customer back; only if the owner asks about call-backs"),
+      },
+    },
+  },
   ask_question: {
     name: "ask_question",
     description: "Ask the owner ONE question. This is the only way to ask questions.",
@@ -189,6 +200,7 @@ export async function runOrchestratorTool(name: string, args: Record<string, unk
     case "set_availability": return setAvailability(args, ctx);
     case "set_handoff_phone": return setHandoff(args, ctx);
     case "save_sales_notes": return saveSalesNotes(args, ctx);
+    case "set_calling_greeting": return setCallingGreeting(args, ctx);
     default: return { ok: false, error: `unknown tool ${name}` };
   }
 }
@@ -251,6 +263,41 @@ async function saveSalesNotes(args: Record<string, unknown>, ctx: ToolContext): 
   }
   if (!Object.keys(notes).length) return { ok: rejected.length === 0, saved: [], rejected_not_from_owner: rejected };
   return { ...(await updateBlueprint({ sales: notes }, ctx)), rejected_not_from_owner: rejected };
+}
+
+export const GREETING_MAX = 600;
+
+/** Amounts, dates and other digits in a greeting must come from the owner or from what is already saved. */
+export function unknownNumbers(text: string, known: string, provenance: Provenance): string[] {
+  const saved = new Set([...known.matchAll(/\d[\d,]*(?:\.\d+)?/g)].map((m) => Number(m[0].replace(/,/g, ""))));
+  return [...text.matchAll(/\d[\d,]*(?:\.\d+)?/g)].map((m) => m[0]).filter((d) => {
+    const n = Number(d.replace(/,/g, ""));
+    return !saved.has(n) && !provenance.hasNumber(n);
+  });
+}
+
+async function setCallingGreeting(args: Record<string, unknown>, ctx: ToolContext): Promise<Result> {
+  const patch: Record<string, string> = {};
+  for (const k of ["greeting", "callback_greeting"]) {
+    const v = args[k];
+    if (typeof v !== "string" || !v.trim()) continue;
+    if (v.trim().length > GREETING_MAX) return { ok: false, error: `The greeting is too long (limit ${GREETING_MAX} characters). Ask the owner for a shorter one.` };
+    patch[k] = v.trim();
+  }
+  if (!Object.keys(patch).length) return { ok: false, error: "No greeting text was given. Ask the owner what the agent should say." };
+  const [{ data: cfg }, { data: items }, bp] = await Promise.all([
+    ctx.db.from("channel_configs").select("greeting,callback_greeting").eq("agent_id", ctx.agent.id).eq("channel", "calling").single(),
+    ctx.db.from("catalog_items").select("price_minor").eq("agent_id", ctx.agent.id),
+    loadBlueprint(ctx),
+  ]);
+  const known = [cfg?.greeting, cfg?.callback_greeting, JSON.stringify(bp.data ?? {}), ...(items ?? []).map((i) => (i.price_minor == null ? "" : String(i.price_minor / 100)))].join("\n");
+  const unknown = unknownNumbers(Object.values(patch).join("\n"), known, ctx.provenance);
+  if (unknown.length) return { ok: false, error: `Not saved: ${unknown.join(", ")} didn't come from the owner. Leave it out or ask.` };
+  // Saving also queues the agent for an update (database trigger); orchestrator-chat applies it right after the reply.
+  const { error } = await ctx.db.from("channel_configs").update(patch).eq("agent_id", ctx.agent.id).eq("channel", "calling");
+  if (error) return { ok: false, error: "The greeting couldn't be saved. Ask the owner to try again." };
+  for (const [k, v] of Object.entries(patch)) ctx.emit({ type: "blueprint_patch", path: `calling.${k}`, value: v, source: ctx.source });
+  return { ok: true, saved: patch };
 }
 
 async function upsertCatalog(args: Record<string, unknown>, ctx: ToolContext): Promise<Result> {

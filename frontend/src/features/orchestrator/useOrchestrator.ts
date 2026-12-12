@@ -107,6 +107,8 @@ export function useOrchestrator(agentId: string | undefined, mode: OrchestratorM
             case "refused": acc = { ...acc, refused: data.text, text: "" }; setStream(acc); break;
             case "blueprint_patch":
               setPatchedPaths((p) => ({ ...p, [String(data.path).split(".").slice(0, 2).join(".")]: Date.now(), [String(data.path).split(".")[0]!]: Date.now() }));
+              // The voice page must load the new greeting, not a cached one it could save back over it.
+              if (String(data.path).startsWith("calling.")) qc.removeQueries({ queryKey: ["channel-configs", agentId] });
               invalidateKnowledge();
               break;
             case "readiness": setReadiness(data); break;

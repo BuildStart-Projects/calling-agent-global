@@ -8,6 +8,7 @@ import { template, render } from "../_shared/templating.ts";
 import { compactBlueprint, readiness, type AgentType, type KnowledgeSnapshot } from "../_shared/blueprint.ts";
 import { ORCHESTRATOR_TOOLS, actionSpecText, runOrchestratorTool, type ToolEvent } from "../_shared/orchestrator-tools.ts";
 import { Provenance } from "../_shared/provenance.ts";
+import { compileAgent } from "../_shared/compile-agent.ts";
 import { chargeUsage } from "../_shared/credits.ts";
 import { requireGate } from "../_shared/entitlements.ts";
 import { FIXED } from "../_shared/fixed-messages.ts";
@@ -21,6 +22,9 @@ const Body = z.object({
   message: z.string().max(8000).nullable().optional(),
   attachment_ids: z.array(z.string().uuid()).max(5).optional(),
 });
+
+// Provided by the edge runtime; keeps the worker alive for background work after the response.
+declare const EdgeRuntime: { waitUntil(p: Promise<unknown>): void } | undefined;
 
 const TYPE_LABEL: Record<AgentType, string> = { booking: "Booking Agent", sales: "Sales Agent", order: "Order Agent" };
 
@@ -228,6 +232,10 @@ async function runTurn(a: TurnArgs) {
       change_summary: summarizeEvents(events), snapshot: { blueprint: bp?.data, catalog: snapshot.catalog, faqs: snapshot.faqs, handoff_phone: snapshot.handoffPhone },
     });
   }
+  if (events.some((e) => e.type === "blueprint_patch" && e.path.startsWith("calling."))) {
+    const job = applyNow(db, agent.id);
+    if (typeof EdgeRuntime !== "undefined") EdgeRuntime.waitUntil(job);
+  }
   send("readiness", { score: ready.score, missing: ready.missing, questions_asked: questionsAsked, max_questions: session.max_questions, completed });
 
   if (usage.input_tokens || usage.output_tokens) {
@@ -236,13 +244,28 @@ async function runTurn(a: TurnArgs) {
   log("orchestrator-chat", a.requestId, { agent: agent.id, mode: session.mode, questionsAsked, events: events.length, refused, in: usage.input_tokens, out: usage.output_tokens });
 }
 
+/** A new greeting reaches the live agent right away. If that fails the agent stays queued for the 5-minute sweep. */
+async function applyNow(db: TurnArgs["db"], agentId: string) {
+  let problem: string | null;
+  try {
+    const r = await compileAgent(db, agentId);
+    problem = r.engineError ?? r.voiceError;
+  } catch (e) {
+    problem = String(e);
+  }
+  if (!problem) return;
+  console.error(JSON.stringify({ fn: "orchestrator-chat", agent: agentId, compile_error: problem }));
+  await db.from("agent_blueprints").update({ pending_compile: true }).eq("agent_id", agentId);
+}
+
 async function loadSnapshot(db: TurnArgs["db"], agent: Record<string, any>): Promise<KnowledgeSnapshot> {
-  const [bp, cat, faqs, rules, ag] = await Promise.all([
+  const [bp, cat, faqs, rules, ag, cc] = await Promise.all([
     db.from("agent_blueprints").select("data,field_meta").eq("agent_id", agent.id).single(),
     db.from("catalog_items").select("ref,kind,name,price_minor,price_from,currency,duration_minutes,description,locked").eq("agent_id", agent.id).order("sort").order("created_at"),
     db.from("faqs").select("question,answer,locked").eq("agent_id", agent.id).order("sort").order("created_at"),
     db.from("availability_rules").select("weekday").eq("agent_id", agent.id),
     db.from("agents").select("handoff_phone_e164").eq("id", agent.id).single(),
+    db.from("channel_configs").select("greeting,callback_greeting").eq("agent_id", agent.id).eq("channel", "calling").maybeSingle(),
   ]);
   const meta = (bp.data?.field_meta ?? {}) as Record<string, { locked?: boolean }>;
   return {
@@ -251,6 +274,8 @@ async function loadSnapshot(db: TurnArgs["db"], agent: Record<string, any>): Pro
     faqs: faqs.data ?? [],
     availabilityDays: new Set((rules.data ?? []).map((r) => r.weekday)).size,
     handoffPhone: ag.data?.handoff_phone_e164 ?? null,
+    callingGreeting: cc.data?.greeting ?? null,
+    callbackGreeting: cc.data?.callback_greeting ?? null,
     lockedFields: Object.entries(meta).filter(([, m]) => m.locked).map(([k]) => k),
   };
 }

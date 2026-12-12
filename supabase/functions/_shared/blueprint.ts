@@ -27,6 +27,9 @@ export type KnowledgeSnapshot = {
   availabilityDays: number;
   handoffPhone: string | null;
   lockedFields: string[];
+  /** What the Calling Agent says first (channel_configs). */
+  callingGreeting?: string | null;
+  callbackGreeting?: string | null;
 };
 
 type Req = { key: string; label: string; weight: number; done: (k: KnowledgeSnapshot) => boolean };
@@ -93,6 +96,8 @@ export function compactBlueprint(k: KnowledgeSnapshot): string {
   if (b.sales && Object.keys(b.sales).length) lines.push(`sales notes: ${JSON.stringify(b.sales)}`);
   if (b.sales_playbook_file) lines.push(`sales playbook: the owner's uploaded file "${b.sales_playbook_file.filename}" (the owner replaces or removes it in the Sales playbook tab)`);
   else if (b.sales_playbook) lines.push(`sales playbook: ${b.sales_playbook.customer_types?.length ?? 0} customer type(s), ${b.sales_playbook.meta?.status === "approved" ? "approved by the owner" : "draft"} (the owner edits it in the Sales playbook tab)`);
+  if (k.callingGreeting !== undefined) lines.push(`calling greeting (said first, word for word, when it answers a call): ${k.callingGreeting ? JSON.stringify(k.callingGreeting) : "(written automatically)"}`);
+  if (k.callbackGreeting) lines.push(`greeting when it calls a customer back: ${JSON.stringify(k.callbackGreeting)}`);
   lines.push(`handoff_phone: ${k.handoffPhone ?? "(not set)"}`);
   lines.push(`availability: ${k.availabilityDays ? `${k.availabilityDays} day(s) configured` : "(not set)"}`);
   lines.push(`catalog (${k.catalog.length}):`);
