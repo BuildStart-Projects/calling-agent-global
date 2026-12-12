@@ -53,11 +53,19 @@ serveHandler("engine-webhook", async (req, { requestId }) => {
     await db.from("engine_events").delete().eq("event_id", env.event_id);
     throw e;
   }
-  log("engine-webhook", requestId, { event: env.event, agent: agent.id });
+  log("engine-webhook", requestId, { event: env.event, agent: agent.id, ...(env.event.startsWith("call.") ? callLog(env.data) : {}) });
   return json(req, { ok: true });
 });
 
 // ───────────────────────── helpers ─────────────────────────
+/** What is worth logging about a call event: enough to match it with the engine's own log (by call_id). No phone numbers. */
+function callLog(d: Record<string, any>) {
+  return {
+    call_id: d.call_id, channel: d.channel ?? "whatsapp", direction: d.direction, reason: d.reason ?? d.end_reason, duration_seconds: d.duration_seconds,
+    callback_scheduled: d.auto_callback_scheduled, verdict: d.diagnostics?.verdict, diagnostics: d.diagnostics,
+  };
+}
+
 function phoneFromJid(jid?: string | null): string | null {
   if (!jid || !jid.includes("@s.whatsapp.net")) return null;
   const d = jid.split("@")[0]!.split(":")[0]!.replace(/\D/g, "");
@@ -199,6 +207,8 @@ async function onCallMissed(db: Db, agent: Record<string, any>, env: Env) {
     started_at: d.started_at ? new Date(d.started_at).toISOString() : new Date(env.occurred_at).toISOString(),
     outcome: d.reason === "agent_disabled" ? "agent_disabled" : "missed", summary,
     channel: landline ? "landline" : "whatsapp",
+    // Why the engine counted it as missed (WhatsApp calls it tried to answer), kept with the call for debugging.
+    ...(d.diagnostics && typeof d.diagnostics === "object" ? { voice_meta: { missed_diagnostics: d.diagnostics } } : {}),
   }, { onConflict: "engine_call_id" });
 }
 
