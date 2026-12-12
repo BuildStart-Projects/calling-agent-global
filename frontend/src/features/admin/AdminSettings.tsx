@@ -60,9 +60,9 @@ export function SettingsPage() {
         <div className="grid gap-3">{Object.entries(models).map(([k, v]) => <F key={k} label={k}><Input value={v} onChange={(e) => set("models", k, e.target.value)} className="font-mono text-xs" /></F>)}</div>
       </Card>
       <Card title="ElevenLabs voice (local accounts only)" actions={<SaveBtn k="elevenlabs" />}>
-        <p className="mb-3 text-xs text-muted-foreground">Local agents talk through ElevenLabs (Yasiru) instead of Gemini when this is on. Global accounts are never affected. Per-agent pilot / emergency switch: Agents tab. Saving re-syncs every local agent within 5 minutes.</p>
+        <p className="mb-3 text-xs text-muted-foreground">Local agents talk through ElevenLabs (Hasini) instead of Gemini when this is on. Global accounts are never affected. Per-agent pilot / emergency switch: Agents tab. Saving re-syncs every local agent within 5 minutes.</p>
         <div className="grid gap-3 sm:grid-cols-2">
-          <label className="flex items-center gap-3 text-sm sm:col-span-2"><Switch checked={el.enabled_for_local === true} onCheckedChange={(on) => set("elevenlabs", "enabled_for_local", on)} /><span className="font-medium">Use ElevenLabs for all local agents (shows Yasiru in the voice picker)</span></label>
+          <label className="flex items-center gap-3 text-sm sm:col-span-2"><Switch checked={el.enabled_for_local === true} onCheckedChange={(on) => set("elevenlabs", "enabled_for_local", on)} /><span className="font-medium">Use ElevenLabs for all local agents (shows the Hasini voice in the voice picker)</span></label>
           <label className="flex items-center gap-3 text-sm sm:col-span-2"><Switch checked={ex.enabled !== false} onCheckedChange={(on) => setEx("enabled", on)} /><span className="font-medium">Emotion (expressive mode + tags)</span></label>
           <F label="Stability (lower = more expressive)"><Input type="number" step="0.05" min={0} max={1} value={Number(ex.stability ?? 0.3)} onChange={(e) => setEx("stability", Number(e.target.value))} /></F>
           <F label="Speed (1–1.5)"><Input type="number" step="0.05" min={1} max={1.5} value={Number(ex.speed ?? 1)} onChange={(e) => setEx("speed", Number(e.target.value))} /></F>

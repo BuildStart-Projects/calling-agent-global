@@ -187,7 +187,7 @@ export function AgentsAdminPage() {
   const qc = useQueryClient();
   const [q, setQ] = useState(""); const [term, setTerm] = useState("");
   const { data, isLoading } = useQuery({ queryKey: ["admin", "agents", term], queryFn: () => adminRpc<AgentRow[]>("admin_agents", { p_q: term || null, p_limit: 200 }) });
-  // Local accounts only: which voice answers calls (ElevenLabs Yasiru or Gemini) and whether emotion is on.
+  // Local accounts only: which voice answers calls (ElevenLabs or Gemini) and whether emotion is on.
   const ids = (data ?? []).map((a) => a.id);
   const { data: voice } = useQuery({
     queryKey: ["admin", "agent-voice", ids],

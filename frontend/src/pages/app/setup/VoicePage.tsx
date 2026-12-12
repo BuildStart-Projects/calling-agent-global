@@ -114,7 +114,7 @@ export default function VoicePage() {
   }, [language, sample]);
 
   const wc = words(sample, language ?? "en");
-  // ElevenLabs voices (Yasiru) are for local accounts only; when available, local accounts see only those.
+  // ElevenLabs voices (Hasini) are for local accounts only; when available, local accounts see only those.
   const elVoices = useMemo(() => (isLocal ? (catalogs?.voices ?? []).filter((v) => v.tags.includes("elevenlabs")) : []), [catalogs, isLocal]);
   const voices = useMemo(() => elVoices.length ? elVoices
     : (catalogs?.voices ?? []).filter((v) => !v.tags.includes("elevenlabs") && (filter === "all" || v.tags.includes(filter))), [catalogs, filter, elVoices]);
