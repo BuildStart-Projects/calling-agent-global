@@ -46,8 +46,12 @@ type Row = {
 /** Voice names of ElevenLabs voices start with "el:" (Gemini voices are plain names like "Aoede"). */
 export const isElevenLabsVoice = (name: string | null | undefined) => Boolean(name && name.startsWith("el:"));
 
-/** What the engine reads from voice_model: "elevenlabs:<agent id>:<Gemini fallback voice>". */
-export const engineVoiceModel = (elAgentId: string, fallbackVoice: string) => `elevenlabs:${elAgentId}:${fallbackVoice}`;
+/**
+ * What the engine reads from voice_model: "elevenlabs:<agent id>:<Gemini fallback voice>[:<speed>]". The engine plays the
+ * voice faster itself (1–1.5x, same pitch), because the eleven_v4 models ignore ElevenLabs' own speed setting.
+ */
+export const engineVoiceModel = (elAgentId: string, fallbackVoice: string, speed?: number) =>
+  `elevenlabs:${elAgentId}:${fallbackVoice}${speed && speed > 1 ? `:${Math.min(1.5, speed)}` : ""}`;
 
 const TAG_HINTS: Record<string, string> = {
   understanding: "The caller shares a problem, worry or objection.",
@@ -200,7 +204,7 @@ export async function agentBody(db: SupabaseClient, ctx: CompileContext, calling
     agent_output_audio_format: "pcm_16000",
     stability: ex.stability ?? 0.5,
     similarity_boost: ex.similarity_boost ?? 0.75,
-    speed: ex.speed ?? 1.0,
+    speed: 1.0, // expressive.speed is applied by the engine, see engineVoiceModel
     expressive_mode: emotion,
     suggested_audio_tags: tags.map((tag) => ({ tag, description: TAG_HINTS[tag] ?? undefined })),
   };
@@ -286,13 +290,13 @@ export async function applyElevenLabs(db: SupabaseClient, ctx: CompileContext, c
     } else if (rowData?.sync_error) {
       await db.from("elevenlabs_agents").update({ sync_error: null, updated_at: new Date().toISOString() }).eq("agent_id", ctx.agent.id);
     }
-    cfg.voice_model = engineVoiceModel(elAgentId, fallback);
+    cfg.voice_model = engineVoiceModel(elAgentId, fallback, settings.expressive?.speed);
     return { provider: "elevenlabs" as const, elAgentId };
   } catch (e) {
     const msg = (e as Error).message.slice(0, 500);
     await db.from("elevenlabs_agents").upsert({ agent_id: ctx.agent.id, sync_error: msg, updated_at: new Date().toISOString() });
     if (row?.el_agent_id) {
-      cfg.voice_model = engineVoiceModel(row.el_agent_id, fallback); // last good ElevenLabs agent keeps answering
+      cfg.voice_model = engineVoiceModel(row.el_agent_id, fallback, settings.expressive?.speed); // last good ElevenLabs agent keeps answering
       return { provider: "elevenlabs" as const, elAgentId: row.el_agent_id, error: msg };
     }
     if (isElevenLabsVoice(cfg.voice_model)) cfg.voice_model = fallback;

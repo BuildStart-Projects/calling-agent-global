@@ -36,6 +36,9 @@ Deno.test("voices: el: voice, default for Gemini-voiced agents, Gemini fallback 
   assert(isElevenLabsVoice("el:yasiru"));
   assert(!isElevenLabsVoice("Aoede"));
   assertEquals(engineVoiceModel("agent_abc", "Orus"), "elevenlabs:agent_abc:Orus");
+  assertEquals(engineVoiceModel("agent_abc", "Orus", 1), "elevenlabs:agent_abc:Orus");
+  assertEquals(engineVoiceModel("agent_abc", "Orus", 1.5), "elevenlabs:agent_abc:Orus:1.5");
+  assertEquals(engineVoiceModel("agent_abc", "Orus", 3), "elevenlabs:agent_abc:Orus:1.5");
 });
 
 Deno.test("language: base codes", () => {

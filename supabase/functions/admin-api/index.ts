@@ -431,7 +431,7 @@ function validateSetting(key: string, v: Record<string, unknown>) {
     if (!Array.isArray(v.voices) || !v.voices.every((x: any) => /^el:[a-z0-9_-]{2,30}$/.test(String(x?.name)) && /^[A-Za-z0-9]{10,40}$/.test(String(x?.voice_id)))) throw new HttpError(400, "invalid", "Each voice needs a name like el:yasiru and an ElevenLabs voice id.");
     const ex = (v.expressive ?? {}) as Record<string, unknown>;
     const inRange = (x: unknown, lo: number, hi: number) => x === undefined || (typeof x === "number" && x >= lo && x <= hi);
-    if (!inRange(ex.stability, 0, 1) || !inRange(ex.similarity_boost, 0, 1) || !inRange(ex.speed, 0.7, 1.2) || !inRange(v.temperature, 0, 1)) throw new HttpError(400, "invalid", "Stability and similarity are 0–1, speed 0.7–1.2, temperature 0–1.");
+    if (!inRange(ex.stability, 0, 1) || !inRange(ex.similarity_boost, 0, 1) || !inRange(ex.speed, 1, 1.5) || !inRange(v.temperature, 0, 1)) throw new HttpError(400, "invalid", "Stability and similarity are 0–1, speed 1–1.5, temperature 0–1.");
     if (typeof v.llm !== "string" || !/^[a-z0-9.:_-]{3,60}$/i.test(v.llm)) throw new HttpError(400, "invalid", "LLM id looks wrong.");
     if (v.service_tier !== undefined && !["standard", "fast"].includes(String(v.service_tier))) throw new HttpError(400, "invalid", "LLM tier must be standard or fast.");
   }

@@ -65,7 +65,7 @@ export function SettingsPage() {
           <label className="flex items-center gap-3 text-sm sm:col-span-2"><Switch checked={el.enabled_for_local === true} onCheckedChange={(on) => set("elevenlabs", "enabled_for_local", on)} /><span className="font-medium">Use ElevenLabs for all local agents (shows Yasiru in the voice picker)</span></label>
           <label className="flex items-center gap-3 text-sm sm:col-span-2"><Switch checked={ex.enabled !== false} onCheckedChange={(on) => setEx("enabled", on)} /><span className="font-medium">Emotion (expressive mode + tags)</span></label>
           <F label="Stability (lower = more expressive)"><Input type="number" step="0.05" min={0} max={1} value={Number(ex.stability ?? 0.3)} onChange={(e) => setEx("stability", Number(e.target.value))} /></F>
-          <F label="Speed (0.7–1.2)"><Input type="number" step="0.05" min={0.7} max={1.2} value={Number(ex.speed ?? 1)} onChange={(e) => setEx("speed", Number(e.target.value))} /></F>
+          <F label="Speed (1–1.5)"><Input type="number" step="0.05" min={1} max={1.5} value={Number(ex.speed ?? 1)} onChange={(e) => setEx("speed", Number(e.target.value))} /></F>
           <F label="LLM (thinking)"><Input value={String(el.llm ?? "")} onChange={(e) => set("elevenlabs", "llm", e.target.value)} className="font-mono text-xs" /></F>
           <F label="Reasoning effort"><Input value={String(el.reasoning_effort ?? "")} onChange={(e) => set("elevenlabs", "reasoning_effort", e.target.value)} className="font-mono text-xs" /></F>
           <F label="LLM tier (fast = lower latency, costs more)">
