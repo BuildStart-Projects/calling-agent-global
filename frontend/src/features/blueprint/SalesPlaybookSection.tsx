@@ -1,6 +1,6 @@
-import { useState } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { CheckCircle2, Loader2, Pencil, Plus, RefreshCw, Trash2, X } from "lucide-react";
+import { CheckCircle2, Download, FileText, Loader2, Pencil, Plus, RefreshCw, Trash2, Upload, X } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -8,9 +8,10 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { MarkdownView } from "@/components/MarkdownView";
 import { callFunction } from "@/lib/supabase";
 import { cn } from "@/lib/utils";
-import type { Knowledge, NextStepAction, SalesPlaybook } from "@/features/knowledge/useAgentKnowledge";
+import type { Knowledge, NextStepAction, PlaybookFile, SalesPlaybook } from "@/features/knowledge/useAgentKnowledge";
 import { Section, SourceBadge } from "./fields";
 
 const NEXT_STEPS: Array<[NextStepAction, string]> = [
@@ -25,6 +26,91 @@ const EMPTY: SalesPlaybook = {
 };
 
 const lines = (s: string) => s.split("\n").map((x) => x.trim()).filter(Boolean);
+
+const FILE_MAX = 30_000; // characters, same as PLAYBOOK_FILE_MAX in the sales-playbook function
+
+/** Uploads a .md file as the playbook. The text is sent exactly as it is in the file. */
+function UploadButton({ agentId, label, variant = "outline", disabled, onDone }: { agentId: string; label: string; variant?: "outline" | "ghost"; disabled?: boolean; onDone: () => void }) {
+  const input = useRef<HTMLInputElement>(null);
+  const [busy, setBusy] = useState(false);
+  const upload = async (file: File) => {
+    if (!/\.(md|markdown)$/i.test(file.name)) { toast.error("Please upload a Markdown file (.md)."); return; }
+    setBusy(true);
+    try {
+      const content = await file.text();
+      if (!content.trim()) throw new Error("This file is empty.");
+      if (content.length > FILE_MAX) throw new Error(`This file is too long (${content.length.toLocaleString()} characters). The limit is ${FILE_MAX.toLocaleString()}.`);
+      const r = await callFunction<{ applied: boolean }>("sales-playbook", { agent_id: agentId, action: "upload", filename: file.name, content });
+      if (r.applied) toast.success("Playbook uploaded", { description: "Your agent uses it from the next call or chat." });
+      else toast.warning("Playbook saved, but not live yet", { description: "We couldn't update your agent just now. We'll try again within 5 minutes." });
+      onDone();
+    } catch (e) {
+      toast.error((e as Error).message || "Something went wrong. Please try again.");
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <>
+      <input ref={input} type="file" accept=".md,.markdown,text/markdown" hidden aria-label="Playbook file" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) void upload(f); }} />
+      <Button size="sm" variant={variant} onClick={() => input.current?.click()} disabled={disabled || busy}>{busy ? <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" /> : <Upload className="mr-1 h-3.5 w-3.5" />}{label}</Button>
+    </>
+  );
+}
+
+/** The owner's uploaded playbook, shown as written. The drafted playbook is kept and comes back when this is removed. */
+function UploadedPlaybook({ agentId, file, flashStamp, onDone }: { agentId: string; file: PlaybookFile; flashStamp?: number; onDone: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const [confirm, setConfirm] = useState(false);
+  const remove = async () => {
+    setBusy(true);
+    try {
+      const r = await callFunction<{ applied: boolean }>("sales-playbook", { agent_id: agentId, action: "remove_upload" });
+      if (r.applied) toast.success("Uploaded playbook removed", { description: "Your agent uses the default playbook from the next call or chat." });
+      else toast.warning("Removed, but your agent isn't updated yet", { description: "We'll try again within 5 minutes." });
+      onDone();
+    } catch (e) {
+      toast.error((e as Error).message || "Something went wrong. Please try again.");
+    } finally {
+      setBusy(false);
+    }
+  };
+  const download = () => {
+    const url = URL.createObjectURL(new Blob([file.content], { type: "text/markdown;charset=utf-8" }));
+    const a = document.createElement("a");
+    a.href = url; a.download = file.filename; a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+  const badge: ReactNode = <span className="inline-flex items-center gap-1 rounded-full bg-success/10 px-2 py-0.5 text-[11px] font-medium text-success"><CheckCircle2 className="h-3 w-3" />Your file</span>;
+  return (
+    <Section title="Sales playbook" action={badge} flashStamp={flashStamp}>
+      <div className="space-y-4">
+        <p className="flex flex-wrap items-center gap-1.5 rounded-lg bg-muted/60 px-3 py-2 text-xs text-muted-foreground">
+          <FileText className="h-3.5 w-3.5" /><span className="font-medium text-foreground">{file.filename}</span>
+          <span>uploaded {new Date(file.uploaded_at).toLocaleString()}. Your agent follows this file instead of the default playbook.</span>
+        </p>
+        <MarkdownView text={file.content} />
+        <div className="flex flex-wrap gap-2 border-t pt-3">
+          <UploadButton agentId={agentId} label="Replace file" disabled={busy} onDone={onDone} />
+          <Button size="sm" variant="ghost" onClick={download}><Download className="mr-1 h-3.5 w-3.5" />Download</Button>
+          <Button size="sm" variant="ghost" onClick={() => setConfirm(true)} disabled={busy}>{busy ? <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" /> : <Trash2 className="mr-1 h-3.5 w-3.5" />}Remove</Button>
+        </div>
+      </div>
+      <AlertDialog open={confirm} onOpenChange={setConfirm}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Remove your playbook file?</AlertDialogTitle>
+            <AlertDialogDescription>Your agent goes back to the default playbook. Download the file first if you want to keep a copy.</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction onClick={() => void remove()}>Remove</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </Section>
+  );
+}
 
 /** Sales agents: who the customers are, what to pitch to each, answers to doubts and the next step. */
 export function SalesPlaybookSection({ k, flashStamp }: { k: Knowledge; flashStamp?: number }) {
@@ -61,6 +147,10 @@ export function SalesPlaybookSection({ k, flashStamp }: { k: Knowledge; flashSta
     </div>
   );
 
+  const refresh = () => { setEditing(null); qc.invalidateQueries({ queryKey: ["knowledge", k.agent.id] }); };
+  const file = k.blueprint.sales_playbook_file;
+  if (file?.content) return <UploadedPlaybook agentId={k.agent.id} file={file} flashStamp={flashStamp} onDone={refresh} />;
+
   if (editing) return <Editor value={editing} onChange={setEditing} busy={busy} onCancel={() => setEditing(null)} onSave={(p) => run("save", p)} onApprove={(p) => run("approve", p)} />;
 
   return (
@@ -72,6 +162,7 @@ export function SalesPlaybookSection({ k, flashStamp }: { k: Knowledge; flashSta
             <div className="flex flex-wrap gap-2">
               <Button size="sm" onClick={() => run("regenerate")} disabled={busy !== null}>{busy === "regenerate" ? <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="mr-1 h-3.5 w-3.5" />}Draft with AI</Button>
               <Button size="sm" variant="outline" onClick={() => setEditing(structuredClone(EMPTY))}><Pencil className="mr-1 h-3.5 w-3.5" />Write it myself</Button>
+              <UploadButton agentId={k.agent.id} label="Upload .md file" disabled={busy !== null} onDone={refresh} />
             </div>
           </div>
         ) : (
@@ -102,6 +193,7 @@ export function SalesPlaybookSection({ k, flashStamp }: { k: Knowledge; flashSta
               {!approved && <Button size="sm" onClick={() => run("approve", pb)} disabled={busy !== null}>{busy === "approve" ? <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" /> : <CheckCircle2 className="mr-1 h-3.5 w-3.5" />}Approve</Button>}
               <Button size="sm" variant="outline" onClick={() => setEditing(structuredClone({ ...EMPTY, ...pb }))} disabled={busy !== null}><Pencil className="mr-1 h-3.5 w-3.5" />Edit</Button>
               <Button size="sm" variant="ghost" onClick={() => setConfirmRedraft(true)} disabled={busy !== null}>{busy === "regenerate" ? <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="mr-1 h-3.5 w-3.5" />}Redraft with AI</Button>
+              <UploadButton agentId={k.agent.id} label="Upload .md file" variant="ghost" disabled={busy !== null} onDone={refresh} />
             </div>
           </div>
         )}

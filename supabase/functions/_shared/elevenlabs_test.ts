@@ -1,7 +1,7 @@
 import { assert, assertEquals } from "jsr:@std/assert@1";
 import {
   baseLanguage, clientToolConfigs, engineVoiceModel, escapeBraces, expressiveOn, geminiFallbackVoice, isElevenLabsVoice,
-  normalizeSchema, useElevenLabs, voiceFor, type ElevenLabsSettings,
+  normalizeSchema, pronunciationRules, useElevenLabs, voiceFor, type ElevenLabsSettings,
 } from "./elevenlabs.ts";
 import { CALLING_TOOL_DECLARATIONS } from "./runtime-tools.ts";
 
@@ -81,4 +81,11 @@ Deno.test("tools: normalizing never changes the original declarations (Gemini ke
   const before = JSON.stringify(CALLING_TOOL_DECLARATIONS("order"));
   clientToolConfigs("order");
   assertEquals(JSON.stringify(CALLING_TOOL_DECLARATIONS("order")), before);
+});
+
+Deno.test("pronunciation words: whole words, any case, longest first, no blanks or duplicates", () => {
+  const rules = pronunciationRules([{ word: "WhatsApp", say: "වට්ස්ඇප්" }, { word: " whatsapp number ", say: "වට්ස්ඇප් නම්බර්" }, { word: "whatsapp", say: "x" }, { word: "", say: "y" }]);
+  assertEquals(rules.map((r) => [r.string_to_replace, r.alias]), [["whatsapp number", "වට්ස්ඇප් නම්බර්"], ["WhatsApp", "වට්ස්ඇප්"]]);
+  assert(rules.every((r) => r.type === "alias" && !r.case_sensitive && r.word_boundaries));
+  assertEquals(pronunciationRules(undefined), []);
 });

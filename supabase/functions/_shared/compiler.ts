@@ -6,7 +6,7 @@ import { FIXED, fill } from "./fixed-messages.ts";
 import type { AgentConfigPayload } from "./engine.ts";
 import { CALLING_TOOL_DECLARATIONS } from "./runtime-tools.ts";
 import { spokenStyleBlock, spokenStyleNotes } from "./spoken-style.ts";
-import { nextStepLabel, renderPlaybookBlock } from "./sales-playbook.ts";
+import { salesNextStep, salesPlaybookPrompt } from "./sales-playbook.ts";
 
 const DAY_ORDER = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
 const DAY_LABEL: Record<string, string> = { mon: "Mon", tue: "Tue", wed: "Wed", thu: "Thu", fri: "Fri", sat: "Sat", sun: "Sun" };
@@ -141,7 +141,7 @@ function sharedVars(c: CompileContext, channelCfg: any) {
     has_order_tools: c.agent.type === "order",
     // Sales agents only (templates show these inside {{#is_sales}} blocks; other types render unchanged).
     is_sales: c.agent.type === "sales",
-    next_step_label: c.agent.type === "sales" ? nextStepLabel(c.blueprint.sales_playbook, c.blueprint.sales) : "",
+    next_step_label: c.agent.type === "sales" ? salesNextStep(c.blueprint) : "",
   };
 }
 
@@ -182,16 +182,21 @@ export async function ensureShortTexts(db: SupabaseClient, c: CompileContext): P
   return { usage: res.usage, updated: true };
 }
 
+/** Renders a base template and puts the playbook in afterwards, so not even its blank lines are touched by the renderer. */
+function renderWithPlaybook(body: string, playbook: string, vars: Record<string, unknown>): string {
+  const mark = "\u0001SALES_PLAYBOOK\u0001";
+  return render(body, { ...vars, sales_playbook_block: playbook ? mark : "" }).replaceAll(mark, () => playbook);
+}
+
 export async function compileCalling(db: SupabaseClient, c: CompileContext) {
   const [base, type] = await Promise.all([template(db, "calling.base"), template(db, `calling.type.${c.agent.type}`)]);
   const vars = sharedVars(c, c.calling);
   const t = splitType(render(type.body, vars));
   const lang = c.calling?.language ?? c.workspace.locale ?? "en-US";
-  const prompt = render(base.body, {
+  const prompt = renderWithPlaybook(base.body, c.agent.type === "sales" ? salesPlaybookPrompt(c.blueprint, 3500) : "", {
     ...vars, ...knowledgeBlocks(c, "calling", 24_000),
     type_objective: t.objective, type_flow: t.flow,
     spoken_style_block: spokenStyleBlock(lang, languageName(c, lang), { sales: c.agent.type === "sales" }),
-    sales_playbook_block: c.agent.type === "sales" ? renderPlaybookBlock(c.blueprint.sales_playbook, 3500) : "",
     off_topic_reply: c.calling?.off_topic_reply ?? fill(FIXED.agent_off_topic, { business_name: vars.business_name }),
     handoff_caller_line: c.calling?.handoff_caller_line ?? FIXED.handoff_caller_line,
   });
@@ -202,10 +207,9 @@ export async function compileMessaging(db: SupabaseClient, c: CompileContext) {
   const [base, type] = await Promise.all([template(db, "messaging.base"), template(db, `messaging.type.${c.agent.type}`)]);
   const vars = sharedVars(c, c.messaging?.synced_from_calling ? { ...c.messaging, ...pick(c.calling, ["language", "adapt_language", "persona_style", "custom_instructions"]) } : c.messaging);
   const t = splitType(render(type.body, vars));
-  const prompt = render(base.body, {
+  const prompt = renderWithPlaybook(base.body, c.agent.type === "sales" ? salesPlaybookPrompt(c.blueprint, 5000) : "", {
     ...vars, ...knowledgeBlocks(c, "messaging", 40_000),
     type_objective: t.objective, type_flow: t.flow,
-    sales_playbook_block: c.agent.type === "sales" ? renderPlaybookBlock(c.blueprint.sales_playbook, 5000) : "",
     emoji_rule: EMOJI_RULE[c.messaging?.emoji_level ?? "light"],
     welcome_message: c.messaging?.welcome_message ?? "",
   });

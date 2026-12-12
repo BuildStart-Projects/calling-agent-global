@@ -9,10 +9,13 @@ import { CALLING_TOOL_DECLARATIONS } from "./runtime-tools.ts";
 import { render, template } from "./templating.ts";
 import { sha256, type CompileContext } from "./compiler.ts";
 import type { AgentConfigPayload } from "./engine.ts";
+import { playbookFile } from "./sales-playbook.ts";
+import { annotateAround, annotateNumbers, annotateNumbersDeep, speakDigits } from "./sinhala-speech.ts";
 
 const API = "https://api.elevenlabs.io";
 
 export type ElevenLabsVoice = { name: string; voice_id: string; label: string };
+export type PronunciationWord = { word: string; say: string };
 export type ElevenLabsSettings = {
   enabled_for_local?: boolean;
   language?: string;
@@ -35,6 +38,9 @@ export type ElevenLabsSettings = {
     similarity_boost?: number;
     speed?: number;
     tags_by_type?: Record<string, string[]>;
+    /** How to say words the voice gets wrong, for every local Sinhala agent. Edited in Superadmin → Settings. */
+    pronunciation_words?: PronunciationWord[];
+    /** A fixed ElevenLabs dictionary to use instead of the word list above (normally null). */
     pronunciation_dictionary?: { id: string; version_id: string } | null;
   };
 };
@@ -184,17 +190,59 @@ async function ensureTools(db: SupabaseClient, agentType: string): Promise<strin
   return ids;
 }
 
+type DictionaryRef = { id: string; version_id: string };
+
+/** The word list as ElevenLabs rules: whole words in any letter case, longest first ("WhatsApp number" before "WhatsApp"). */
+export function pronunciationRules(words: PronunciationWord[] | undefined) {
+  const seen = new Set<string>();
+  return (Array.isArray(words) ? words : [])
+    .map((w) => ({ word: String(w?.word ?? "").trim(), say: String(w?.say ?? "").trim() }))
+    .filter((w) => w.word && w.say && !seen.has(w.word.toLowerCase()) && seen.add(w.word.toLowerCase()))
+    .sort((a, b) => b.word.length - a.word.length || (a.word < b.word ? -1 : 1))
+    .map((w) => ({ type: "alias", string_to_replace: w.word, alias: w.say, case_sensitive: false, word_boundaries: true }));
+}
+
+/**
+ * The shared pronunciation dictionary for the current word list, created once per distinct list (a changed list gets a new
+ * one). Null = none.
+ */
+async function ensureDictionary(db: SupabaseClient, settings: ElevenLabsSettings): Promise<DictionaryRef | null> {
+  const fixed = settings.expressive?.pronunciation_dictionary;
+  if (fixed?.id) return fixed;
+  const rules = pronunciationRules(settings.expressive?.pronunciation_words);
+  if (!rules.length) return null;
+  const hash = await sha256(`pronunciation|${JSON.stringify(rules)}`);
+  const { data: hit } = await db.from("elevenlabs_tools").select("tool_id").eq("hash", hash).maybeSingle();
+  let ref = String(hit?.tool_id ?? "");
+  if (!ref) {
+    const d = await el<DictionaryRef>("POST", "/v1/pronunciation-dictionaries/add-from-rules", { name: `BuildStart local Sinhala ${hash.slice(0, 8)}`, rules });
+    ref = `${d.id}:${d.version_id}`;
+    await db.from("elevenlabs_tools").upsert({ hash, name: "pronunciation_dictionary", tool_id: ref });
+  }
+  const [id, version_id] = ref.split(":");
+  return id && version_id ? { id, version_id } : null;
+}
+
 /** Full ElevenLabs agent body (everything except tool ids, which are added after the tools exist). */
-export async function agentBody(db: SupabaseClient, ctx: CompileContext, callingPrompt: string, settings: ElevenLabsSettings, row: Row | null) {
+export async function agentBody(db: SupabaseClient, ctx: CompileContext, callingPrompt: string, settings: ElevenLabsSettings, row: Row | null, dictionary: DictionaryRef | null = null) {
   const voice = voiceFor(settings, ctx.calling?.voice_name);
   if (!voice) throw new Error("No ElevenLabs voice configured");
   const ex = settings.expressive ?? {};
   const emotion = expressiveOn(settings, row);
   const tags = emotion ? (ex.tags_by_type?.[ctx.agent.type] ?? []) : [];
-  let prompt = `{{live_call_context}}\n\n${escapeBraces(callingPrompt)}`;
+  const language = baseLanguage(ctx.calling?.language, settings.language ?? "si");
+  const sinhala = language === "si";
+  // Sinhala: every price carries its Sinhala words, so the model copies them instead of working them out.
+  // An uploaded sales playbook stays as written; its amounts are listed after the prompt.
+  const ownFile = ctx.agent.type === "sales" ? playbookFile(ctx.blueprint)?.content ?? null : null;
+  let prompt = `{{live_call_context}}\n\n${escapeBraces(sinhala ? annotateAround(callingPrompt, ownFile) : callingPrompt)}`;
   if (emotion && tags.length) {
     const rules = render((await template(db, "elevenlabs.expressive_rules")).body, { allowed_tags: tags.map((t) => `[${t}]`).join(", ") });
     prompt += `\n\n${rules}`;
+  }
+  if (sinhala) {
+    const speech = (await template(db, "elevenlabs.sinhala_speech")).body.trim();
+    if (speech) prompt += `\n\n${speech}`;
   }
   const planMax = Number(ctx.planLimits.max_call_seconds ?? 900);
   const greeting = ctx.calling?.greeting ?? "";
@@ -208,9 +256,8 @@ export async function agentBody(db: SupabaseClient, ctx: CompileContext, calling
     expressive_mode: emotion,
     suggested_audio_tags: tags.map((tag) => ({ tag, description: TAG_HINTS[tag] ?? undefined })),
   };
-  if (ex.pronunciation_dictionary?.id) {
-    tts.pronunciation_dictionary_locators = [{ pronunciation_dictionary_id: ex.pronunciation_dictionary.id, version_id: ex.pronunciation_dictionary.version_id }];
-  }
+  // Always sent, so a removed dictionary is also removed from the ElevenLabs agent.
+  tts.pronunciation_dictionary_locators = dictionary ? [{ pronunciation_dictionary_id: dictionary.id, version_id: dictionary.version_id }] : [];
   return {
     voice,
     body: {
@@ -219,7 +266,7 @@ export async function agentBody(db: SupabaseClient, ctx: CompileContext, calling
       conversation_config: {
         agent: {
           first_message: "{{first_message}}",
-          language: baseLanguage(ctx.calling?.language, settings.language ?? "si"),
+          language,
           dynamic_variables: { dynamic_variable_placeholders: { live_call_context: "", first_message: greeting } },
           prompt: {
             prompt,
@@ -268,8 +315,20 @@ export async function applyElevenLabs(db: SupabaseClient, ctx: CompileContext, c
     return { provider: "gemini" as const };
   }
 
+  const sinhala = baseLanguage(ctx.calling?.language, settings.language ?? "si") === "si";
+  if (sinhala) {
+    // The opening lines are spoken word for word; the voice misreads digits in them.
+    cfg.greeting_message = speakDigits(cfg.greeting_message);
+    if (cfg.callback_greeting) cfg.callback_greeting = speakDigits(cfg.callback_greeting);
+  }
+
   try {
-    const { voice, body } = await agentBody(db, ctx, callingPrompt, settings, row);
+    const dictionary = sinhala ? await ensureDictionary(db, settings).catch((e) => {
+      if (row?.el_agent_id) throw e; // keep the last good agent
+      console.error(JSON.stringify({ where: "elevenlabs-dictionary", error: String(e).slice(0, 300) }));
+      return null; // a new agent still gets its voice; the next compile adds the dictionary
+    }) : null;
+    const { voice, body } = await agentBody(db, ctx, callingPrompt, settings, row, dictionary);
     const hash = await sha256(JSON.stringify(body) + JSON.stringify(clientToolConfigs(ctx.agent.type)));
     let elAgentId = row?.el_agent_id ?? null;
     if (!elAgentId || row?.synced_hash !== hash) {
@@ -302,6 +361,37 @@ export async function applyElevenLabs(db: SupabaseClient, ctx: CompileContext, c
     if (isElevenLabsVoice(cfg.voice_model)) cfg.voice_model = fallback;
     return { provider: "gemini" as const, error: msg };
   }
+}
+
+type AgentRef = { id: string; workspace_id: string } | Record<string, any>;
+
+/** True for a local agent that talks Sinhala through ElevenLabs. False on any doubt, so nothing changes for other agents. */
+async function speaksSinhala(db: SupabaseClient, agent: AgentRef): Promise<boolean> {
+  try {
+    const { data: ws } = await db.from("workspaces").select("market").eq("id", agent.workspace_id).maybeSingle();
+    if (ws?.market !== "local" || !apiKey()) return false;
+    const [settings, { data: row }, { data: ch }] = await Promise.all([
+      loadElevenLabsSettings(db),
+      db.from("elevenlabs_agents").select("provider_override").eq("agent_id", agent.id).maybeSingle(),
+      db.from("channel_configs").select("language").eq("agent_id", agent.id).eq("channel", "calling").maybeSingle(),
+    ]);
+    return useElevenLabs(settings, (row ?? null) as Pick<Row, "provider_override"> | null) && baseLanguage(ch?.language, settings.language ?? "si") === "si";
+  } catch {
+    return false;
+  }
+}
+
+/** An outgoing call's opening line and notes with Sinhala number words (campaigns, callbacks, confirmations). */
+export async function speakableCall<T extends { greeting?: string; context?: string }>(db: SupabaseClient, agent: AgentRef, p: T): Promise<T> {
+  if (!/\d/.test(`${p.greeting ?? ""}${p.context ?? ""}`) || !(await speaksSinhala(db, agent))) return p;
+  return { ...p, ...(p.greeting ? { greeting: speakDigits(p.greeting) } : {}), ...(p.context ? { context: annotateNumbers(p.context) } : {}) };
+}
+
+/** A live call's tool result (quotes, totals, prices) with the Sinhala words added to every amount. */
+export async function speakableResult<T>(db: SupabaseClient, agent: AgentRef, result: T): Promise<T> {
+  const spoken = annotateNumbersDeep(result);
+  if (JSON.stringify(spoken) === JSON.stringify(result)) return result; // no amounts: no lookups during the call
+  return (await speaksSinhala(db, agent)) ? spoken : result;
 }
 
 /** Deletes the agent's ElevenLabs agent (agent deleted, or workspace purged). Best effort. */

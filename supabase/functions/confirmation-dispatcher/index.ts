@@ -8,6 +8,7 @@ import { serveHandler, HttpError, json, log } from "../_shared/http.ts";
 import { serviceClient } from "../_shared/supabase.ts";
 import { isServiceOrCron } from "../_shared/cron.ts";
 import { engine } from "../_shared/engine.ts";
+import { speakableCall } from "../_shared/elevenlabs.ts";
 import { hasCredits } from "../_shared/credits.ts";
 import { getMarket, localState } from "../_shared/entitlements.ts";
 import { landlineFor } from "../_shared/landline.ts";
@@ -137,12 +138,12 @@ async function dialNext(db: Db, agentId: string, rows: ConfirmRow[], now: Date, 
     if (!claimed) continue;
     await db.from(row.kind === "booking" ? "bookings" : "orders").update({ confirm_call_status: "calling" }).eq("id", item.id);
     const price = row.kind === "booking" && item.service_id ? await servicePrice(db, item.service_id) : null;
-    const p = {
+    const p = await speakableCall(db, agent, {
       phone: row.phone_e164,
       greeting: await confirmationGreeting(row, item, profile),
       context: confirmationContext(row, item, { business: profile.business, tz: profile.tz, price }),
       max_call_seconds: maxSeconds,
-    };
+    });
     try {
       const r = via === "landline" ? await engine.startLandlineCall({ agent_id: agent.id, ...p }) : await engine.startCall(agent.engine_session_id, p);
       await db.from("confirmation_calls").update({ attempts: row.attempts + 1, dialed_at: new Date().toISOString(), channel: via, last_engine_call_id: r.call_id ?? null, last_error: null }).eq("id", row.id);

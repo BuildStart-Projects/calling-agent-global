@@ -31,6 +31,7 @@ export async function compileAgent(db: SupabaseClient, agentId: string, opts: { 
 
   let engineSynced = false;
   let engineError: string | null = null;
+  let voiceError: string | null = null; // ElevenLabs kept its last good version
   // Agents that answer a landline need their engine config even without a WhatsApp session.
   const landlineAgent = !ctx.agent.engine_session_id && opts.pushEngine === undefined
     ? Boolean((await db.from("landline_lines").select("id", { count: "exact", head: true }).eq("agent_id", agentId).eq("enabled", true)).count)
@@ -40,7 +41,7 @@ export async function compileAgent(db: SupabaseClient, agentId: string, opts: { 
     try {
       const cfg = engineConfig(ctx, calling.prompt);
       // Local workspaces only: ElevenLabs voice (Yasiru) when switched on. Global configs are sent exactly as before.
-      if (ctx.workspace.market === "local") await applyElevenLabs(db, ctx, calling.prompt, cfg);
+      if (ctx.workspace.market === "local") voiceError = (await applyElevenLabs(db, ctx, calling.prompt, cfg)).error ?? null;
       else if (isElevenLabsVoice(cfg.voice_model)) cfg.voice_model = "Aoede"; // ElevenLabs voices are local-only
       await engine.putAgentConfig(agentId, cfg);
       engineSynced = true;
@@ -49,5 +50,5 @@ export async function compileAgent(db: SupabaseClient, agentId: string, opts: { 
     }
     await db.from("agents").update({ engine_synced_at: engineSynced ? now : ctx.agent.engine_synced_at, engine_sync_error: engineError }).eq("id", agentId);
   }
-  return { callingChars: calling.prompt.length, messagingChars: messaging.prompt.length, engineSynced, engineError };
+  return { callingChars: calling.prompt.length, messagingChars: messaging.prompt.length, engineSynced, engineError, voiceError };
 }

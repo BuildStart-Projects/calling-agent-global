@@ -433,6 +433,10 @@ function validateSetting(key: string, v: Record<string, unknown>) {
     const inRange = (x: unknown, lo: number, hi: number) => x === undefined || (typeof x === "number" && x >= lo && x <= hi);
     if (!inRange(ex.stability, 0, 1) || !inRange(ex.similarity_boost, 0, 1) || !inRange(ex.speed, 1, 1.5) || !inRange(v.temperature, 0, 1)) throw new HttpError(400, "invalid", "Stability and similarity are 0–1, speed 1–1.5, temperature 0–1.");
     if (typeof v.llm !== "string" || !/^[a-z0-9.:_-]{3,60}$/i.test(v.llm)) throw new HttpError(400, "invalid", "LLM id looks wrong.");
+    if (ex.pronunciation_words !== undefined) {
+      const ok = (x: unknown) => typeof x === "string" && x.trim().length > 0 && x.length <= 100;
+      if (!Array.isArray(ex.pronunciation_words) || ex.pronunciation_words.length > 500 || !ex.pronunciation_words.every((w: any) => ok(w?.word) && ok(w?.say))) throw new HttpError(400, "invalid", "Each pronunciation line needs a word and how to say it (up to 500 lines).");
+    }
     if (v.service_tier !== undefined && !["standard", "fast"].includes(String(v.service_tier))) throw new HttpError(400, "invalid", "LLM tier must be standard or fast.");
   }
   if (key === "models") for (const [k, x] of Object.entries(v)) if (typeof x !== "string" || !/^[a-z0-9./:-]{3,80}$/i.test(x)) throw new HttpError(400, "invalid", `Model id for ${k} looks wrong.`);

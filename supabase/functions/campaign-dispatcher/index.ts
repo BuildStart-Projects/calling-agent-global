@@ -3,6 +3,7 @@ import { serveHandler, HttpError, json, log } from "../_shared/http.ts";
 import { serviceClient } from "../_shared/supabase.ts";
 import { isServiceOrCron } from "../_shared/cron.ts";
 import { engine } from "../_shared/engine.ts";
+import { speakableCall } from "../_shared/elevenlabs.ts";
 import { hasCredits } from "../_shared/credits.ts";
 import { claimContact, getMarket, localState, type LocalState } from "../_shared/entitlements.ts";
 import { notify } from "../_shared/runtime-tools.ts";
@@ -103,12 +104,12 @@ serveHandler("campaign-dispatcher", async (req, { requestId }) => {
           .eq("id", t.id).in("status", ["queued", "notified"]).select("id").maybeSingle();
         if (!claimed) continue;
         try {
-          const p = {
+          const p = await speakableCall(db, agent, {
             phone: t.phone_e164, client_ref: t.id, greeting: fillVars(c.opening_line ?? "", vars),
             context: await renderCampaignContext(db, c, t, profile.name),
             // Local: never longer than the minutes left in the package (global unchanged).
             max_call_seconds: local ? Math.max(1, Math.min(s.max_call_seconds ?? 300, local.call_seconds_remaining ?? 0)) : s.max_call_seconds ?? 300,
-          };
+          });
           const r = landline ? await engine.startLandlineCall({ agent_id: agent.id, ...p }) : await engine.startCall(agent.engine_session_id, p);
           await db.from("campaign_targets").update({ last_call_id: r.call_id ?? null }).eq("id", t.id);
           await db.from("campaigns").update({ last_dial_at: new Date().toISOString() }).eq("id", c.id);

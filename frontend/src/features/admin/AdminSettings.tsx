@@ -76,6 +76,7 @@ export function SettingsPage() {
           </F>
           <F label="Gemini fallback voice (if ElevenLabs is down)"><Input value={String(el.fallback_gemini_voice ?? "")} onChange={(e) => set("elevenlabs", "fallback_gemini_voice", e.target.value)} /></F>
           <F label="Temperature"><Input type="number" step="0.05" min={0} max={1} value={Number(el.temperature ?? 0.4)} onChange={(e) => set("elevenlabs", "temperature", Number(e.target.value))} /></F>
+          {draft.elevenlabs && <div className="sm:col-span-2"><PronunciationWords words={(ex.pronunciation_words ?? []) as SpokenWord[]} onChange={(w) => setEx("pronunciation_words", w)} /></div>}
         </div>
       </Card>
       <Card title="Support contacts (shown to customers by plan)" actions={<SaveBtn k="support" />}>
@@ -86,6 +87,25 @@ export function SettingsPage() {
         </div>
       </Card>
     </div>
+  );
+}
+
+type SpokenWord = { word: string; say: string };
+
+/** One "word = how to say it" per line. Lines without both sides are skipped until they are complete. */
+function PronunciationWords({ words, onChange }: { words: SpokenWord[]; onChange: (w: SpokenWord[]) => void }) {
+  const [text, setText] = useState(() => words.map((w) => `${w.word} = ${w.say}`).join("\n"));
+  const edit = (v: string) => {
+    setText(v);
+    onChange(v.split("\n").map((line) => {
+      const at = line.indexOf("=");
+      return at < 0 ? { word: "", say: "" } : { word: line.slice(0, at).trim(), say: line.slice(at + 1).trim() };
+    }).filter((w) => w.word && w.say));
+  };
+  return (
+    <F label="Pronunciation, for all local Sinhala agents (one per line: word = how to say it)">
+      <Textarea rows={8} value={text} onChange={(e) => edit(e.target.value)} placeholder="WhatsApp = වට්ස්ඇප්" />
+    </F>
   );
 }
 

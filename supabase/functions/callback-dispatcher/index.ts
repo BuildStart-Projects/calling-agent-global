@@ -5,6 +5,7 @@ import { serveHandler, HttpError, json, log } from "../_shared/http.ts";
 import { serviceClient } from "../_shared/supabase.ts";
 import { isServiceOrCron } from "../_shared/cron.ts";
 import { engine } from "../_shared/engine.ts";
+import { speakableCall } from "../_shared/elevenlabs.ts";
 import { hasCredits } from "../_shared/credits.ts";
 import { getMarket, localState } from "../_shared/entitlements.ts";
 import { landlineFor } from "../_shared/landline.ts";
@@ -73,7 +74,7 @@ serveHandler("callback-dispatcher", async (req, { requestId }) => {
       const via = row.channel === "landline" ? (landlineOk ? "landline" : whatsappOk ? "whatsapp" : null) : (whatsappOk ? "whatsapp" : landlineOk ? "landline" : null);
       if (!via) { await wait(row.channel === "landline" ? "The landline isn't available." : "WhatsApp is disconnected.", 5); continue; }
 
-      const p = { phone: row.phone_e164, greeting: await callbackGreeting(db, agent.id), context: await callbackContext(db, row, agent), ...(maxSeconds ? { max_call_seconds: maxSeconds } : {}) };
+      const p = await speakableCall(db, agent, { phone: row.phone_e164, greeting: await callbackGreeting(db, agent.id), context: await callbackContext(db, row, agent), ...(maxSeconds ? { max_call_seconds: maxSeconds } : {}) });
       try {
         const r = via === "landline" ? await engine.startLandlineCall({ agent_id: agent.id, ...p }) : await engine.startCall(agent.engine_session_id, p);
         await db.from("scheduled_calls").update({ attempts: row.attempts + 1, last_engine_call_id: r.call_id ?? null, locked_at: new Date().toISOString(), updated_at: new Date().toISOString() }).eq("id", row.id);

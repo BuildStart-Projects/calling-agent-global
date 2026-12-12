@@ -5,6 +5,7 @@ import { toolsForType, runRuntimeTool, type RuntimeCtx } from "./runtime-tools.t
 import { validateReply, type ValidationIssue } from "./validator.ts";
 import { FIXED } from "./fixed-messages.ts";
 import { compileMessaging, loadCompileContext, knowledgeBlocks } from "./compiler.ts";
+import { playbookFile } from "./sales-playbook.ts";
 
 type Envelope = { reply?: string; actions?: Array<{ tool: string; args?: Record<string, unknown> }>; off_topic?: boolean };
 
@@ -69,7 +70,7 @@ export async function runMessagingTurn(p: {
   const resultsNote = recentResults.length ? `\nRESULTS OF YOUR PREVIOUS ACTIONS (use these exact values, e.g. start_iso / quote_id):\n${JSON.stringify(recentResults).slice(0, 4000)}` : "";
   const system = `${prompt}\n\n${contactCard}${resultsNote}\n${PROTOCOL(tools)}`;
   const customerText = p.history.filter((m) => m.direction === "in").map((m) => m.text ?? "").join("\n");
-  let allowed = [JSON.stringify(recentResultsFor(p.history)), kb.business_info_block, kb.hours_block, kb.catalog_block, kb.faq_block, kb.policies_block, kb.payment_block, customerText, agent.handoff_phone_e164 ?? "", ctx.blueprint.business?.website ?? ""].join("\n");
+  let allowed = [JSON.stringify(recentResultsFor(p.history)), kb.business_info_block, kb.hours_block, kb.catalog_block, kb.faq_block, kb.policies_block, kb.payment_block, agent.type === "sales" ? playbookFile(ctx.blueprint)?.content ?? "" : "", customerText, agent.handoff_phone_e164 ?? "", ctx.blueprint.business?.website ?? ""].join("\n");
 
   const rctx: RuntimeCtx = { db, agent, workspaceId: p.workspace.id, contact: p.contact, conversationId: p.conversationId, channel: p.channel, sandbox: p.sandbox };
   const events: MessagingTurnResult["events"] = [];

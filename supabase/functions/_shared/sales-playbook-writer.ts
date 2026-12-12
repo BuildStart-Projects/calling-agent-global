@@ -4,7 +4,7 @@ import { aiGenerate, parseJsonObject, MODELS, type Usage } from "./llm.ts";
 import { render, template } from "./templating.ts";
 import { knowledgeBlocks, type CompileContext } from "./compiler.ts";
 import { Provenance } from "./provenance.ts";
-import { NEXT_STEP_ACTIONS, cleanPlaybook, type SalesNotes, type SalesPlaybook } from "./sales-playbook.ts";
+import { NEXT_STEP_ACTIONS, cleanPlaybook, playbookFile, type SalesNotes, type SalesPlaybook } from "./sales-playbook.ts";
 
 const NO_USAGE: Usage = { input_tokens: 0, output_tokens: 0, estimated: false };
 
@@ -57,7 +57,7 @@ export async function savePlaybook(db: SupabaseClient, agentId: string, playbook
 
 /** Sales agents only: drafts the playbook once when it is missing (after setup, at most one try an hour). Never throws. */
 export async function ensureSalesPlaybook(db: SupabaseClient, c: CompileContext): Promise<{ usage: Usage; updated: boolean }> {
-  if (c.agent.type !== "sales" || c.agent.status === "draft" || c.blueprint.sales_playbook) return { usage: NO_USAGE, updated: false };
+  if (c.agent.type !== "sales" || c.agent.status === "draft" || c.blueprint.sales_playbook || playbookFile(c.blueprint)) return { usage: NO_USAGE, updated: false };
   // Nothing to build from yet: wait until the owner has described the business or added offerings.
   if (!c.catalog.length && !c.blueprint.sales?.who_buys && !c.blueprint.business?.description) return { usage: NO_USAGE, updated: false };
   const { data: bp } = await db.from("agent_blueprints").select("field_meta").eq("agent_id", c.agent.id).single();

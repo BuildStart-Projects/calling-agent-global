@@ -1,5 +1,5 @@
 import { assert, assertEquals } from "jsr:@std/assert@1";
-import { cleanPlaybook, digitNumbers, nextStepLabel, renderPlaybookBlock } from "./sales-playbook.ts";
+import { cleanPlaybook, digitNumbers, nextStepLabel, PLAYBOOK_FILE_MAX, playbookFile, playbookFileProblem, renderPlaybookBlock, salesNextStep, salesPlaybookPrompt } from "./sales-playbook.ts";
 import { Provenance } from "./provenance.ts";
 import { toolsForType, CALLING_TOOL_DECLARATIONS } from "./runtime-tools.ts";
 import { spokenStyleBlock } from "./spoken-style.ts";
@@ -93,4 +93,29 @@ Deno.test("sales readiness weights add up to 100", () => {
   };
   assertEquals(readiness("sales", k), { score: 100, missing: [] });
   assertEquals(readiness("sales", { ...k, blueprint: { business: k.blueprint.business } }).score, 55);
+});
+
+Deno.test("no uploaded file: prompts use the drafted playbook exactly as before", () => {
+  for (const bp of [{ sales_playbook: draft }, { sales_playbook: draft, sales_playbook_file: null }, { sales_playbook: draft, sales_playbook_file: { filename: "a.md", content: "  " } }]) {
+    assertEquals(salesPlaybookPrompt(bp, 3500), renderPlaybookBlock(draft, 3500));
+    assertEquals(salesNextStep(bp), nextStepLabel(draft));
+  }
+  assertEquals(salesPlaybookPrompt({}, 3500), "");
+});
+
+Deno.test("uploaded file: used word for word, instead of the drafted playbook, and never shortened", () => {
+  const content = `# My playbook\r\n\n\n\n## Step 1\n- Say **hello** {{name}} $& $1\n\n| a | b |\n\u0d9a\u0dd2\u0dba\u0db1\u0dca\u0db1\n${"x".repeat(20_000)}\n  end  \n`;
+  const bp = { sales_playbook: draft, sales_playbook_file: { filename: "p.md", content, uploaded_at: "2026-12-12T00:00:00Z" } };
+  const out = salesPlaybookPrompt(bp, 3500);
+  assert(out.includes(content));
+  assert(!out.includes("small classes of 15 students"));
+  assert(!salesNextStep(bp).includes("Register on WhatsApp"));
+  assertEquals(playbookFile(bp)?.content, content);
+});
+
+Deno.test("playbook file checks", () => {
+  assertEquals(playbookFileProblem("Sales.MD", "# Hi"), null);
+  assertEquals(playbookFileProblem("a.markdown", "\u0d9a \u{1F600}"), null);
+  assertEquals(playbookFileProblem("a.md", "x".repeat(PLAYBOOK_FILE_MAX)), null);
+  for (const [f, c] of [["a.pdf", "x"], ["a.md", " \n "], ["a.md", "x".repeat(PLAYBOOK_FILE_MAX + 1)], ["a.md", "bad \uFFFD"], ["a.md", "nul \u0000"]] as const) assert(playbookFileProblem(f, c));
 });

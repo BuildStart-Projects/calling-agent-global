@@ -16,6 +16,8 @@ export type Blueprint = {
   sales?: { who_buys?: string; why_they_buy?: string; hesitations?: string; proof?: string; next_step?: string; next_step_how?: string };
   /** Sales agents: AI-drafted, owner-editable playbook (see sales-playbook.ts SalesPlaybook). */
   sales_playbook?: { customer_types?: unknown[]; meta?: { status?: string } } & Record<string, unknown>;
+  /** Sales agents: the owner's own playbook file, used instead of sales_playbook while it is there. */
+  sales_playbook_file?: { filename: string; content: string; uploaded_at: string };
 };
 
 export type KnowledgeSnapshot = {
@@ -89,7 +91,8 @@ export function compactBlueprint(k: KnowledgeSnapshot): string {
   if (b.tone) lines.push(`tone: ${b.tone}`);
   if (b.notes) lines.push(`notes: ${b.notes}`);
   if (b.sales && Object.keys(b.sales).length) lines.push(`sales notes: ${JSON.stringify(b.sales)}`);
-  if (b.sales_playbook) lines.push(`sales playbook: ${b.sales_playbook.customer_types?.length ?? 0} customer type(s), ${b.sales_playbook.meta?.status === "approved" ? "approved by the owner" : "draft"} (the owner edits it in the Sales playbook tab)`);
+  if (b.sales_playbook_file) lines.push(`sales playbook: the owner's uploaded file "${b.sales_playbook_file.filename}" (the owner replaces or removes it in the Sales playbook tab)`);
+  else if (b.sales_playbook) lines.push(`sales playbook: ${b.sales_playbook.customer_types?.length ?? 0} customer type(s), ${b.sales_playbook.meta?.status === "approved" ? "approved by the owner" : "draft"} (the owner edits it in the Sales playbook tab)`);
   lines.push(`handoff_phone: ${k.handoffPhone ?? "(not set)"}`);
   lines.push(`availability: ${k.availabilityDays ? `${k.availabilityDays} day(s) configured` : "(not set)"}`);
   lines.push(`catalog (${k.catalog.length}):`);

@@ -119,6 +119,53 @@ export function renderPlaybookBlock(raw: unknown, maxChars = 3500): string {
   return build(2, 2).slice(0, maxChars);
 }
 
+// ---------- Playbook file uploaded by the owner (agent_blueprints.data.sales_playbook_file) ----------
+// Used instead of the drafted playbook for as long as it is there, exactly as written: never cleaned, shortened or
+// summarised. The drafted playbook stays saved and comes back when the file is removed.
+
+export type PlaybookFile = { filename: string; content: string; uploaded_at: string };
+export const PLAYBOOK_FILE_MAX = 30_000; // characters; the whole text is part of every call's and chat's instructions
+
+/** The uploaded file, or null when there is none. */
+export function playbookFile(blueprint: Record<string, any> | null | undefined): PlaybookFile | null {
+  const f = blueprint?.sales_playbook_file;
+  return f && typeof f.content === "string" && f.content.trim() ? f as PlaybookFile : null;
+}
+
+/** Why a file can't be used (shown to the owner), or null when it's fine. */
+export function playbookFileProblem(filename: string, content: string): string | null {
+  if (!/\.(md|markdown)$/i.test(filename)) return "Please upload a Markdown file (.md).";
+  if (!content.trim()) return "This file is empty.";
+  if (/[\u0000\uFFFD]|\p{Surrogate}/u.test(content)) return "This file isn't plain text. Save it as a UTF-8 .md file and try again.";
+  if (content.length > PLAYBOOK_FILE_MAX) return `This file is too long (${content.length.toLocaleString("en-US")} characters). The limit is ${PLAYBOOK_FILE_MAX.toLocaleString("en-US")}.`;
+  return null;
+}
+
+function renderPlaybookFile(f: PlaybookFile): string {
+  return [
+    "SALES PLAYBOOK (written by the owner; this is how you understand, pitch to and guide each customer)",
+    "- Follow it closely. Where it gives its own steps, questions, pitches, answers or next step, use those instead of the general steps in YOUR GOAL.",
+    "- What it says about the business and its offers comes from the owner, so you may use it as fact. If a normal price in it differs from the price list above, the price list is right.",
+    "- It never overrides the rules on truthfulness, scope, opting out and boundaries. Never mention the playbook, and never read out its headings or symbols.",
+    "=== PLAYBOOK START ===",
+    f.content,
+    "=== PLAYBOOK END ===",
+  ].join("\n");
+}
+
+/** The playbook block for a Sales agent's prompts: the uploaded file when there is one, else the drafted playbook. */
+export function salesPlaybookPrompt(blueprint: Record<string, any>, maxChars: number): string {
+  const file = playbookFile(blueprint);
+  return file ? renderPlaybookFile(file) : renderPlaybookBlock(blueprint.sales_playbook, maxChars);
+}
+
+/** The "next step" wording for a Sales agent's prompts. */
+export function salesNextStep(blueprint: Record<string, any>): string {
+  return playbookFile(blueprint)
+    ? "the next step given in the sales playbook (if it gives none: get a call back from the team)"
+    : nextStepLabel(blueprint.sales_playbook, blueprint.sales);
+}
+
 /** Short label for the prompts' "next step" wording. */
 export function nextStepLabel(raw: unknown, notes?: SalesNotes): string {
   const { playbook } = cleanPlaybook(raw);
