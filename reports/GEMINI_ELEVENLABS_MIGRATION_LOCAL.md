@@ -1,5 +1,7 @@
 # ElevenLabs voice (Yasiru) for local customers: plan
 
+> **Replaced on 2026-12-13.** Local calls no longer use ElevenLabs Agents. The current design, build record and costs are in [GEMINI_PLUS_ELLEVENLABS.md](GEMINI_PLUS_ELLEVENLABS.md).
+
 Status: **plan complete, not implemented yet** (waiting for your go-ahead). Written 2026-12-12; emotion decisions D7–D9 taken on 2026-12-12.
 Scope: calling agents of **local** workspaces (`workspaces.market = 'local'`, created by an admin).
 Global workspaces keep Gemini Live exactly as today.

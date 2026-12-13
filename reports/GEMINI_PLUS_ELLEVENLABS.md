@@ -1,6 +1,6 @@
 # Local calls: Gemini Transcribe (listen) + GPT-6 Luna (think) + ElevenLabs TTS (Hasini): migration plan
 
-Status: **Phase 0 (tests) done on 2026-12-13. Phases 1–5 not started.** Updated with the Phase 0 results; they are summarised in section 2.4.
+Status: **Phases 0–5 done (2026-12-13).** What was built, the test calls, the measured cost and the open points are in section 15.
 
 > **Main change after the tests:** the first version of this plan used `gemini-4-hydrogen` to listen and think. It was too slow (about 1 s slower per reply) and cost more than estimated. Listening and thinking are now two separate models.
 
@@ -668,23 +668,67 @@ These came out of the LiveKit and Pipecat research (2026-12-13). We look at them
 - **Checked:** Sales and Inquiry have an `eltts:` config in the engine and no errors. The local Order agent has no WhatsApp or landline connected, so it gets its config when it is connected. **The engine configs of all global agents are identical before and after** (fingerprints compared).
 - Not deployed: `_shared/spoken-style.ts`. The repo has a newer Sinhala example than the server. It is shared with global agents, so it was left as it is.
 
-### Phase 3: frontend — built, waiting for your commit and push
+### Phase 3: frontend — done (2026-12-13, commit `f9bff44`, pushed by you)
 
 - Superadmin → Settings: card "Local voice: Hasini (ElevenLabs) + GPT-6 Luna" with the fields of section 7, plus backup thinking model and interruption loudness. Tier, temperature and emotion are gone.
 - Superadmin → Agents: the choice is "Hasini (ElevenLabs)" or Gemini; the emotion checkbox is gone.
 - Typecheck, lint (no errors), tests and build pass.
 
-### Phase 4: test calls — not started
+### Phase 4: test calls — accepted by you (2026-12-13)
 
-Waiting for `OPENROUTER_API_KEY` in `/opt/buildstart-calling-agent/.env` and a restart. Until then local agents answer with the Gemini voice.
+- `OPENROUTER_API_KEY` added to the engine's env file and the engine restarted (2026-12-13 11:13 UTC). Backup of the env file: `.env.bak-before-openrouter`.
+- Calls Starter price corrected in the uploaded Sales playbook: offer Rs 6,999, normal Rs 7,999. Backup: `/opt/supabase-project3/backups/sales-playbook-before-price-fix.json`.
 
-### Phase 5: clean-up — not started (after Phase 4)
+| Call | Result |
+|---|---|
+| 1. Outgoing WhatsApp, 11:23 UTC, 137 s, 10 caller turns | Worked to the end on the new chain, no fallback. Reply delay: typical 1.72 s, slowest 10% 2.07 s. Lead saved once. One unclear number, and she asked again. Cost $0.059 (voice 0.052, listening 0.004, thinking 0.003), about $0.026 a minute. Not tried in this call: interruption, long silence, Tamil, callback. |
+| 2. Callback, 13:43 UTC, 55 s, 4 caller turns | Reply delay 1.53 s / 1.68 s. **Ended too early:** an answer was misheard and she said goodbye (fixed, see below). Cost $0.014. |
+| 3. Callback, 13:57 UTC, 79 s, 4 caller turns | Reply delay 1.58 s / 1.91 s. One interruption, handled. Lead saved correctly. Cost $0.026. |
 
-ElevenLabs agents and the 8 client tools still exist in the ElevenLabs account. The tool ids are in `elevenlabs-before-eltts.json`.
+You tested a call and accepted the result.
+
+**Fixed after call 1** (engine commit `7c5bb22`): she said goodbye but did not use `end_call`. The engine now ends the call when she has said goodbye and the caller stays silent for 4 seconds.
+
+**Fixed after call 2** (engine commit `a31e7d3`, running since 14:14 UTC): she asked "messages only, or calls too?", heard "දැන්ම එනවා" (probably "දෙකම එනවා") and hung up on an interested caller.
+- Repeated with the live prompt, Luna did this in about 7% of tries (24 of 340, over three unclear answers). Stronger prompt wording made it worse, so the prompt was not changed.
+- Now the engine checks it: if she just asked a question and only a few words without any sign of a goodbye were heard, `end_call` is not accepted and Luna is asked once more with a hint. With the hint, Luna asked again in 180 of 180 tries.
+- It doesn't apply after "anything else?", or once a callback, order or handoff was arranged.
+- Not yet heard on a real call. Previous binary: `buildstart-calling-server.before-misheard-guard`.
+
+**Not tested on a real call:** landline, Tamil, long silence, asking for a callback or a person, and the maximum-duration warning. Tamil, callback, handoff and hang-up worked in the rehearsals; the others are covered by engine tests only.
+
+### Phase 5: clean-up — done (2026-12-13)
+
+- Both ElevenLabs Agents and the 8 client tools are deleted. Full copy: `/opt/supabase-project3/backups/elevenlabs-agents-and-tools-export.json`. Hasini and the pronunciation dictionary are still there.
+- Migration `20261214000037_local_voice_cleanup.sql` (applied): the unused template `elevenlabs.expressive_rules` is gone. Migrations 35–37 are now also in the migration list of supabase3.
+- The temporary test folder on the server is deleted.
+- Kept on purpose: the engine still understands the old `elevenlabs:` voice setting, only to use the Gemini fallback voice.
+- Left: measure the cost again after a week of calls.
+
+### Cost, measured on the 3 real calls (4 min 31 s in total)
+
+| Part | 3 calls | Per minute | Share |
+|---|---|---|---|
+| Hasini's voice (2,178 characters) | $0.0871 | $0.0193 | 84% |
+| Listening (Gemini) | $0.0070 | $0.0016 | 7% |
+| Thinking (GPT-6 Luna) | $0.0044 | $0.0010 | 4% |
+| Summary after the call | $0.0053 | $0.0012 | 5% |
+| **Total** | **$0.1038** | **$0.0230 (≈ Rs 6.9)** | |
+| Greetings to 3 incoming calls that never connected | $0.0194 | $0.0043 | |
+| **Total with those** | **$0.1233** | **$0.0273 (≈ Rs 8.2)** | |
+
+- Before (ElevenLabs Agents): $0.095 a minute (≈ Rs 28.5). Now **about 75% less**. The plan expected $0.033.
+- Single calls: $0.015 to $0.026 a minute. Cost follows how much she says: 482 characters a minute here, 614 in the earlier calls.
+- Checked against the accounts: OpenRouter's counter matches exactly ($0.0061 including the missed calls). ElevenLabs' usage report shows 592 credits for these hours, our estimate is 577.
+- Not included: landline call charges, WhatsApp messages, server, and fees on buying OpenRouter credit. Listening and the summary use list prices; the Gemini key is still on the free tier. Rs 300 per dollar.
+- $22 of ElevenLabs credit (121,000) is enough for about 1,100 call minutes a month at this rate.
+- Three calls are a small sample. **Plan with $0.03 a minute (Rs 9).**
 
 ### Open points
 
-1. **Calls Starter price:** the live Sales prompt still has two prices (6.2).
+1. ~~Calls Starter price~~: corrected, see Phase 4.
 2. **Gemini billing** has to be on before real customers.
 3. **Older problem, also on global calls, not changed:** an outgoing WhatsApp call that nobody answers has no ring time limit in the engine. On 2026-12-13 three tries of one callback stayed open for up to 55 minutes, until the engine restart closed them. That callback is now marked as failed after 4 tries.
-4. Short answers such as "හරි හරි" during her reply count as an interruption. To be judged in the test calls.
+4. Short answers such as "හරි හරි" during her reply count as an interruption. Left as it is.
+5. **Incoming WhatsApp calls don't connect** (older problem, not caused by this work; shared code, so not changed). Since 2026-12-11 none of the 61 incoming WhatsApp calls to the Sales agent was answered; customers only get the automatic call back. WhatsApp doesn't confirm our "answer" message. The last one that worked was on 2026-11-30.
+6. The greeting says "Good morning Sir" at any time of day and to every caller. It is the text entered in the agent's setup.
