@@ -732,3 +732,22 @@ You tested a call and accepted the result.
 4. Short answers such as "හරි හරි" during her reply count as an interruption. Left as it is.
 5. **Incoming WhatsApp calls don't connect** (older problem, not caused by this work; shared code, so not changed). Since 2026-12-11 none of the 61 incoming WhatsApp calls to the Sales agent was answered; customers only get the automatic call back. WhatsApp doesn't confirm our "answer" message. The last one that worked was on 2026-11-30.
 6. The greeting says "Good morning Sir" at any time of day and to every caller. It is the text entered in the agent's setup.
+
+## 16. Sounding natural again (14 December 2026)
+
+Callers said Hasini sounded robotic, with weaker Sinhala, and stopped in the middle of sentences. The voice itself was the same as before; what she said and how she reacted to small sounds had changed. Models, voice and voice settings were **not** changed.
+
+| Problem | Fix | Where |
+|---|---|---|
+| Any "ඔව්" or stray word ended her sentence | She pauses about 0.8 s and goes on from the start of the phrase. A short "yes" to her closing yes-or-no question still counts as the answer | engine `93928e6`, `caller_words.go` |
+| Slow speakers were cut into several turns | Up to 0.4 s more time after an unfinished sentence | engine, `turn_detector.go` |
+| A price that was cut off was lost | The model is told what the caller didn't hear, for that one answer | engine, `cascade_history.go` |
+| "Sir" had disappeared | If the opening line says Sir or Ma'am, the engine reminds the model for the whole call; it switches when the caller asks | engine, `addressNote` |
+| Survey-like replies, odd Sinhala | `elevenlabs.voice_output_rules` version 2 | migration `20261214000038` |
+| ";" and "—", "messagesවලට" | Replaced or separated before the voice gets the text | engine, `speech_text.go` |
+
+Blind test on 56 real call moments (AI judge): grammar 9.18 → 9.62, natural 7.64 → 8.25, errors per reply 1.09 → 0.73.
+
+New in `voice_meta`: `listening` (how often she went on after a small "yes"). Note: recordings also contain the rest of a line the caller never heard after an interruption, so cut-offs can't be judged from them.
+
+**Going back:** engine binary `buildstart-calling-server.before-speaking-style`; prompt: make version 1 of the template active again and mark the local agents for recompiling (see the migration).
