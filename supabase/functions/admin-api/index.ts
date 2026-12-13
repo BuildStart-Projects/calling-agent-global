@@ -65,8 +65,8 @@ const Body = z.discriminatedUnion("action", [
   z.object({ action: z.literal("activate_template"), key: z.string(), version: z.number().int().min(1) }),
   z.object({ action: z.literal("set_agent_status"), agent_id: z.string().uuid(), status: z.enum(["paused", "live"]), note: z.string().max(300).optional() }),
   z.object({ action: z.literal("set_campaign_status"), campaign_id: z.string().uuid(), status: z.enum(["paused", "cancelled"]) }),
-  // Local ElevenLabs voice: per-agent provider (pilot / emergency switch back to Gemini) and emotion override.
-  z.object({ action: z.literal("set_agent_voice"), agent_id: z.string().uuid(), provider: z.enum(["elevenlabs", "gemini"]).nullable(), expressive: z.boolean().nullable() }),
+  // Local voice: per-agent provider (pilot / emergency switch back to Gemini).
+  z.object({ action: z.literal("set_agent_voice"), agent_id: z.string().uuid(), provider: z.enum(["elevenlabs", "gemini"]).nullable() }),
 ]);
 
 serveHandler("admin-api", async (req) => {
@@ -353,10 +353,10 @@ serveHandler("admin-api", async (req) => {
       const ag = must(await db.from("agents").select("id,workspace_id").eq("id", body.agent_id).single()) as { workspace_id: string };
       const ws = must(await db.from("workspaces").select("market").eq("id", ag.workspace_id).single()) as { market: string };
       if (ws.market !== "local" && body.provider === "elevenlabs") throw new HttpError(409, "not_local", "The ElevenLabs voice is only for local accounts.");
-      const { data: before } = await db.from("elevenlabs_agents").select("provider_override,expressive_override").eq("agent_id", body.agent_id).maybeSingle();
-      must(await db.from("elevenlabs_agents").upsert({ agent_id: body.agent_id, provider_override: body.provider, expressive_override: body.expressive, updated_at: new Date().toISOString() }));
+      const { data: before } = await db.from("elevenlabs_agents").select("provider_override").eq("agent_id", body.agent_id).maybeSingle();
+      must(await db.from("elevenlabs_agents").upsert({ agent_id: body.agent_id, provider_override: body.provider, updated_at: new Date().toISOString() }));
       const res = await compileAgent(db, body.agent_id, { pushEngine: true }).catch((e) => ({ engineError: String(e) }));
-      await audit("agent.voice", "agent", body.agent_id, before ?? null, { provider: body.provider, expressive: body.expressive });
+      await audit("agent.voice", "agent", body.agent_id, before ?? null, { provider: body.provider });
       const { data: row } = await db.from("elevenlabs_agents").select("*").eq("agent_id", body.agent_id).maybeSingle();
       return json(req, { ok: true, engine_error: (res as { engineError?: string | null }).engineError ?? null, elevenlabs: row });
     }
@@ -390,7 +390,7 @@ serveHandler("admin-api", async (req) => {
     try { const { engine } = await import("../_shared/engine.ts"); await engine.landlineReload(); } catch { /* engine without landline (404) or unreachable: the 60 s refresh catches up */ }
   }
 
-  /** ElevenLabs settings saved: show/hide the Yasiru voice for local owners and re-sync every local agent. */
+  /** Local voice settings saved: show/hide the Hasini voice for local owners and re-sync every local agent. */
   async function applyElevenLabsSetting(value: Record<string, unknown>) {
     const names = ((value.voices ?? []) as Array<{ name?: string }>).map((v) => v.name).filter((n): n is string => Boolean(n));
     if (names.length) must(await db.from("voices").update({ active: value.enabled_for_local === true }).in("name", names));
@@ -428,16 +428,22 @@ function validateSetting(key: string, v: Record<string, unknown>) {
   }
   if (key === "elevenlabs") {
     if (typeof v.enabled_for_local !== "boolean") throw new HttpError(400, "invalid", "enabled_for_local must be true or false.");
-    if (!Array.isArray(v.voices) || !v.voices.every((x: any) => /^el:[a-z0-9_-]{2,30}$/.test(String(x?.name)) && /^[A-Za-z0-9]{10,40}$/.test(String(x?.voice_id)))) throw new HttpError(400, "invalid", "Each voice needs a name like el:yasiru and an ElevenLabs voice id.");
+    if (!Array.isArray(v.voices) || !v.voices.every((x: any) => /^el:[a-z0-9_-]{2,30}$/.test(String(x?.name)) && /^[A-Za-z0-9]{10,40}$/.test(String(x?.voice_id)))) throw new HttpError(400, "invalid", "Each voice needs a name like el:hasini and an ElevenLabs voice id.");
     const ex = (v.expressive ?? {}) as Record<string, unknown>;
     const inRange = (x: unknown, lo: number, hi: number) => x === undefined || (typeof x === "number" && x >= lo && x <= hi);
-    if (!inRange(ex.stability, 0, 1) || !inRange(ex.similarity_boost, 0, 1) || !inRange(ex.speed, 1, 1.5) || !inRange(v.temperature, 0, 1)) throw new HttpError(400, "invalid", "Stability and similarity are 0–1, speed 1–1.5, temperature 0–1.");
-    if (typeof v.llm !== "string" || !/^[a-z0-9.:_-]{3,60}$/i.test(v.llm)) throw new HttpError(400, "invalid", "LLM id looks wrong.");
+    if (!inRange(ex.stability, 0, 1) || !inRange(ex.similarity_boost, 0, 1) || !inRange(ex.speed, 1, 1.5)) throw new HttpError(400, "invalid", "Stability and similarity are 0–1, speed 1–1.5.");
+    for (const k of ["llm", "llm_backup"]) if (!(k === "llm_backup" && v[k] === undefined) && !/^[a-z0-9_-]+\/[a-z0-9.:_-]{2,60}$/i.test(String(v[k] ?? ""))) throw new HttpError(400, "invalid", "The thinking model is an OpenRouter id like openai/gpt-6-luna.");
+    for (const k of ["stt_model", "stt_backup"]) if (v[k] !== undefined && !/^gemini-[a-z0-9.-]{2,60}$/i.test(String(v[k]))) throw new HttpError(400, "invalid", "The listening models are Gemini ids like gemini-transcribe-live-1.");
+    if (v.reasoning_effort !== undefined && !["none", "minimal", "low", "medium", "high"].includes(String(v.reasoning_effort))) throw new HttpError(400, "invalid", "Reasoning effort must be none, minimal, low, medium or high.");
+    if (v.stt_langs !== undefined && !(Array.isArray(v.stt_langs) && v.stt_langs.length >= 1 && v.stt_langs.length <= 5 && v.stt_langs.every((l) => /^[a-z]{2,3}-[A-Z]{2}$/.test(String(l))))) throw new HttpError(400, "invalid", "Languages are codes like si-LK, ta-IN (1 to 5).");
+    // The same limits as the engine (cascade_config.go).
+    const limits: Array<[string, number, number]> = [["stt_backup_after_ms", 100, 2000], ["end_silence_ms", 300, 2000], ["speculative_ms", 100, 2000], ["min_speech_ms", 60, 1000], ["barge_in_ms", 100, 1500], ["barge_in_level", 1, 100], ["turn_timeout", 3, 60]];
+    for (const [k, lo, hi] of limits) if (v[k] !== undefined && !(Number.isInteger(v[k]) && inRange(v[k], lo, hi))) throw new HttpError(400, "invalid", `${k} must be a whole number from ${lo} to ${hi}.`);
+    if (Number(v.speculative_ms ?? 300) > Number(v.end_silence_ms ?? 600)) throw new HttpError(400, "invalid", "Fast start can't be later than the end-of-turn silence.");
     if (ex.pronunciation_words !== undefined) {
       const ok = (x: unknown) => typeof x === "string" && x.trim().length > 0 && x.length <= 100;
       if (!Array.isArray(ex.pronunciation_words) || ex.pronunciation_words.length > 500 || !ex.pronunciation_words.every((w: any) => ok(w?.word) && ok(w?.say))) throw new HttpError(400, "invalid", "Each pronunciation line needs a word and how to say it (up to 500 lines).");
     }
-    if (v.service_tier !== undefined && !["standard", "fast"].includes(String(v.service_tier))) throw new HttpError(400, "invalid", "LLM tier must be standard or fast.");
   }
   if (key === "models") for (const [k, x] of Object.entries(v)) if (typeof x !== "string" || !/^[a-z0-9./:-]{3,80}$/i.test(x)) throw new HttpError(400, "invalid", `Model id for ${k} looks wrong.`);
 }

@@ -63,6 +63,8 @@ function callLog(d: Record<string, any>) {
   return {
     call_id: d.call_id, channel: d.channel ?? "whatsapp", direction: d.direction, reason: d.reason ?? d.end_reason, duration_seconds: d.duration_seconds,
     callback_scheduled: d.auto_callback_scheduled, verdict: d.diagnostics?.verdict, diagnostics: d.diagnostics,
+    // Local voice only: what the call cost and how fast the agent answered.
+    ...(d.voice && typeof d.voice === "object" ? { voice: { provider: d.voice.provider, cost_usd: d.voice.cost_usd, reply_ms_p50: d.voice.reply_ms_p50, reply_ms_p90: d.voice.reply_ms_p90, fallback: d.voice.fallback } } : {}),
   };
 }
 
@@ -251,7 +253,7 @@ async function onCallCompleted(db: Db, agent: Record<string, any>, env: Env) {
     outcome: callbackByTool ? "callback_scheduled" : handoffByTool ? "handoff" : tools.some((t) => t.name === "capture_lead") ? "lead" : "answered",
     campaign_target_id: d.client_ref ?? null,
     channel: d.channel === "landline" ? "landline" : "whatsapp",
-    // ElevenLabs calls (local voice) report provider, conversation id and emotion tags used; Gemini calls send nothing.
+    // Calls with the local voice report provider, cost, reply times and interruptions; Gemini calls send nothing.
     ...(d.voice && typeof d.voice === "object" ? { voice_meta: d.voice } : {}),
   }, { onConflict: "engine_call_id" }).select("id").single();
 

@@ -187,7 +187,7 @@ export function AgentsAdminPage() {
   const qc = useQueryClient();
   const [q, setQ] = useState(""); const [term, setTerm] = useState("");
   const { data, isLoading } = useQuery({ queryKey: ["admin", "agents", term], queryFn: () => adminRpc<AgentRow[]>("admin_agents", { p_q: term || null, p_limit: 200 }) });
-  // Local accounts only: which voice answers calls (ElevenLabs or Gemini) and whether emotion is on.
+  // Local accounts only: which voice answers calls (Hasini or Gemini).
   const ids = (data ?? []).map((a) => a.id);
   const { data: voice } = useQuery({
     queryKey: ["admin", "agent-voice", ids],
@@ -196,18 +196,18 @@ export function AgentsAdminPage() {
       const wsIds = [...new Set((data ?? []).map((a) => a.workspace_id))];
       const [ws, el] = await Promise.all([
         supabase.from("workspaces").select("id,market").in("id", wsIds),
-        supabase.from("elevenlabs_agents").select("agent_id,el_agent_id,provider_override,expressive_override,sync_error").in("agent_id", ids),
+        supabase.from("elevenlabs_agents").select("agent_id,provider_override,sync_error").in("agent_id", ids),
       ]);
       return {
         local: new Set((ws.data ?? []).filter((w) => w.market === "local").map((w) => w.id as string)),
-        el: new Map((el.data ?? []).map((r) => [r.agent_id as string, r as { el_agent_id: string | null; provider_override: string | null; expressive_override: boolean | null; sync_error: string | null }])),
+        el: new Map((el.data ?? []).map((r) => [r.agent_id as string, r as { provider_override: string | null; sync_error: string | null }])),
       };
     },
   });
-  const setVoice = async (a: AgentRow, provider: string | null, expressive: boolean | null) => {
+  const setVoice = async (a: AgentRow, provider: string | null) => {
     try {
-      const res = await adminApi<{ engine_error: string | null; elevenlabs: { sync_error: string | null } | null }>({ action: "set_agent_voice", agent_id: a.id, provider, expressive });
-      if (res.elevenlabs?.sync_error) toast.error(`ElevenLabs: ${res.elevenlabs.sync_error}`);
+      const res = await adminApi<{ engine_error: string | null; elevenlabs: { sync_error: string | null } | null }>({ action: "set_agent_voice", agent_id: a.id, provider });
+      if (res.elevenlabs?.sync_error) toast.error(`Hasini voice: ${res.elevenlabs.sync_error}`);
       else if (res.engine_error) toast.error(`Saved, but the engine wasn't updated: ${res.engine_error}`);
       else toast.success("Voice updated");
       qc.invalidateQueries({ queryKey: ["admin", "agent-voice"] });
@@ -233,15 +233,14 @@ export function AgentsAdminPage() {
                 const r = voice.el.get(a.id);
                 return (
                   <div className="flex items-center gap-2">
-                    <Select value={r?.provider_override ?? "auto"} onValueChange={(v) => setVoice(a, v === "auto" ? null : v, r?.expressive_override ?? null)}>
+                    <Select value={r?.provider_override ?? "auto"} onValueChange={(v) => setVoice(a, v === "auto" ? null : v)}>
                       <SelectTrigger className="h-8 w-[150px] text-xs"><SelectValue /></SelectTrigger>
                       <SelectContent>
                         <SelectItem value="auto">Auto (setting)</SelectItem>
-                        <SelectItem value="elevenlabs">ElevenLabs</SelectItem>
+                        <SelectItem value="elevenlabs">Hasini (ElevenLabs)</SelectItem>
                         <SelectItem value="gemini">Gemini</SelectItem>
                       </SelectContent>
                     </Select>
-                    <label className="flex items-center gap-1"><input type="checkbox" checked={r?.expressive_override !== false} onChange={(e) => setVoice(a, r?.provider_override ?? null, e.target.checked ? null : false)} />Emotion</label>
                     {r?.sync_error && <span className="text-destructive" title={r.sync_error}>sync error</span>}
                   </div>
                 );

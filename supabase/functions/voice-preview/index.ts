@@ -57,7 +57,7 @@ serveHandler("voice-preview", async (req) => {
     db.from("languages").select("code,label").eq("code", language).eq("active", true).maybeSingle(),
   ]);
   if (!v || !lang) throw new HttpError(400, "invalid", "Unknown voice or language.");
-  // ElevenLabs voices (Yasiru) are for local accounts only.
+  // ElevenLabs voices (Hasini) are for local accounts only.
   const elVoice = isElevenLabsVoice(voice);
   if (elVoice) {
     const { data: ws } = await db.from("workspaces").select("market").eq("id", workspaceId!).maybeSingle();
