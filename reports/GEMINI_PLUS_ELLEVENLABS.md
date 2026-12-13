@@ -751,3 +751,15 @@ Blind test on 56 real call moments (AI judge): grammar 9.18 → 9.62, natural 7.
 New in `voice_meta`: `listening` (how often she went on after a small "yes"). Note: recordings also contain the rest of a line the caller never heard after an interruption, so cut-offs can't be judged from them.
 
 **Going back:** engine binary `buildstart-calling-server.before-speaking-style`; prompt: make version 1 of the template active again and mark the local agents for recompiling (see the migration).
+
+### Follow-up, same day: shorter pauses, "නේද", and no wrong hang-ups
+
+| Problem | Fix | Where |
+|---|---|---|
+| She sounded tired: an audible breath of 0.3 s in pauses of about 0.6 s | Pauses are shortened to about 0.35 s and the breath is softened. Words are untouched, no added delay | engine `582c933`, `pauses.go` |
+| She repeated what the caller said as a flat statement | She ends it with "නේද" / "නේද Sir" and goes straight on | `elevenlabs.voice_output_rules` version 3, migration `20261214000039` |
+| Replies that also saved notes started about 0.5 s later | The spoken field of the tools is now called `aloud`. The model fills in fields alphabetically, so with "say" the notes came first. Don't use `_say`: the model then ended calls by mistake three times as often | engine, `openrouter_stream.go` |
+| She could end the call after a misheard answer of more than 5 words (older problem, about 2% of replies) | The guard now covers answers of any length, and she never hangs up while asking something. In the tests it stops 28 of 33 wrong hang-ups and no real goodbye | engine, `looksMisheard` |
+
+Blind test on 400 replies: grammar, naturalness and fit are the same as before within the margin of error.
+To change the pauses: `tameKeep` and `tameMost` in `pauses.go`. **Going back:** engine binary `buildstart-calling-server.before-shorter-pauses` and template version 2 together.
