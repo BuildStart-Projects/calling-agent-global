@@ -130,7 +130,7 @@ const STATUS: Record<AgentSummary["status"], { label: string; className: string 
 function AgentCard({ agent }: { agent: AgentSummary }) {
   const s = STATUS[agent.status];
   return (
-    <Link to={agent.status === "draft" ? `/app/agents/${agent.id}/build` : `/app/agents/${agent.id}`} className="surface group block p-5 transition-colors hover:border-brand-500/50">
+    <Link to={`/app/agents/${agent.id}/${agent.status === "draft" ? "build" : "voice"}`} className="surface group block p-5 transition-colors hover:border-brand-500/50">
       <div className="flex items-start justify-between">
         <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-accent text-accent-foreground"><Bot className="h-5 w-5" /></div>
         <span className={cn("rounded-full px-2.5 py-0.5 text-xs font-medium", s.className)}>{agent.status === "live" && "● "}{s.label}</span>
