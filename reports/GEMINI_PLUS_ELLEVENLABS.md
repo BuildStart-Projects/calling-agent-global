@@ -763,3 +763,18 @@ New in `voice_meta`: `listening` (how often she went on after a small "yes"). No
 
 Blind test on 400 replies: grammar, naturalness and fit are the same as before within the margin of error.
 To change the pauses: `tameKeep` and `tameMost` in `pauses.go`. **Going back:** engine binary `buildstart-calling-server.before-shorter-pauses` and template version 2 together.
+
+### Second follow-up, same day: no more breaks in the middle of sentences
+
+The breaks were not the voice. Any sound of 0.3 s over her voice stopped her for 1.3 to 1.9 s; in the three latest calls all 5 stops were noise.
+
+| Before | Now (engine `ea75266`, `cascade_agent.go`, `voiced.go`) |
+|---|---|
+| She stopped at any sound | She goes on at 55% volume while the sound is checked |
+| | She stops when words are recognised, after 0.5 s of human voice (pitch), or after 1.2 s of any other sound |
+| "ඔව්" paused her | She usually talks on. A long "ඔව්" can still pause her; a "yes" to her closing question is still the answer |
+| She went on from any 80 ms gap | She goes on from the last real pause (comma or full stop), at most 4 s back |
+
+On sounds from recorded calls (voice and length rules only): noise stops her in 1 of 22 cases (at 0.3 s of sound: 22 of 22); real sentences stop her in 59 of 62 cases, after 0.62 s (median). The rest are stopped by the recognised words.
+
+New in `voice_meta`: `kept_talking`. To tune: `cascadeVoiceStops`, `cascadeSoundStops`, `DuckLevel`. **Going back:** engine binary `buildstart-calling-server.before-soft-interrupt`.

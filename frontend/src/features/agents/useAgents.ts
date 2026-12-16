@@ -14,6 +14,10 @@ export type AgentSummary = {
   created_at: string;
 };
 
+/** WhatsApp logged this agent's number out (from the phone or by WhatsApp itself). Until the owner reconnects it,
+ *  no WhatsApp call or message reaches the agent, even when its status is still "live". */
+export const waLoggedOut = (a: Pick<AgentSummary, "wa_status">) => a.wa_status === "logged_out";
+
 export function useAgents() {
   const { workspace } = useAuth();
   return useQuery({
@@ -28,5 +32,8 @@ export function useAgents() {
       if (error) throw error;
       return (data ?? []) as AgentSummary[];
     },
+    // A WhatsApp logout can happen at any time: keep the status on screen fresh without a page reload.
+    refetchInterval: 60_000,
+    refetchOnWindowFocus: true,
   });
 }

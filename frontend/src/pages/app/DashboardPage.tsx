@@ -9,7 +9,7 @@ import { supabase } from "@/lib/supabase";
 import { Skeleton } from "@/components/ui/skeleton";
 import { PageBody, PageHeader } from "@/components/common/PageHeader";
 import { useAuth } from "@/features/auth/AuthProvider";
-import { useAgents, type AgentSummary } from "@/features/agents/useAgents";
+import { useAgents, waLoggedOut, type AgentSummary } from "@/features/agents/useAgents";
 import { formatCredits } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { SETUP_TIME } from "@/config/marketing";
@@ -128,17 +128,21 @@ const STATUS: Record<AgentSummary["status"], { label: string; className: string 
 };
 
 function AgentCard({ agent }: { agent: AgentSummary }) {
-  const s = STATUS[agent.status];
+  const loggedOut = waLoggedOut(agent);
+  // A live agent whose WhatsApp was logged out doesn't answer WhatsApp calls or messages: never show it as plainly live.
+  const s = loggedOut && agent.status === "live" ? { label: "WhatsApp disconnected", className: "bg-destructive/10 text-destructive" } : STATUS[agent.status];
+  const to = loggedOut && agent.status !== "draft" ? "connect" : agent.status === "draft" ? "build" : "voice";
   return (
-    <Link to={`/app/agents/${agent.id}/${agent.status === "draft" ? "build" : "voice"}`} className="surface group block p-5 transition-colors hover:border-brand-500/50">
+    <Link to={`/app/agents/${agent.id}/${to}`} className="surface group block p-5 transition-colors hover:border-brand-500/50">
       <div className="flex items-start justify-between">
         <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-accent text-accent-foreground"><Bot className="h-5 w-5" /></div>
-        <span className={cn("rounded-full px-2.5 py-0.5 text-xs font-medium", s.className)}>{agent.status === "live" && "● "}{s.label}</span>
+        <span className={cn("rounded-full px-2.5 py-0.5 text-xs font-medium", s.className)}>{agent.status === "live" && !loggedOut && "● "}{s.label}</span>
       </div>
       <p className="mt-4 font-semibold">{agent.name}</p>
-      <p className="text-sm capitalize text-muted-foreground">{agent.type} agent · {agent.wa_phone ?? "WhatsApp not connected"}</p>
+      <p className="text-sm text-muted-foreground"><span className="capitalize">{agent.type} agent</span> · {agent.wa_phone ?? "WhatsApp not connected"}</p>
+      {loggedOut && <p className="mt-2 text-sm text-destructive">WhatsApp logged this number out. Reconnect it to answer WhatsApp calls and messages again.</p>}
       <p className="mt-4 inline-flex items-center text-sm font-medium text-brand-700 dark:text-brand-300">
-        {agent.status === "draft" ? "Continue setup" : "Open"} <ArrowRight className="ml-1 h-4 w-4 transition-transform group-hover:translate-x-1" />
+        {loggedOut && agent.status !== "draft" ? "Reconnect WhatsApp" : agent.status === "draft" ? "Continue setup" : "Open"} <ArrowRight className="ml-1 h-4 w-4 transition-transform group-hover:translate-x-1" />
       </p>
     </Link>
   );
