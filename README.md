@@ -41,7 +41,7 @@ Edge Function secrets (`npx supabase secrets set --env-file …`):
 
 | Secret | Purpose |
 |---|---|
-| `AI_GENERATE_URL`, `BOT_API_KEY` | AI proxy for Orchestrator, Messaging Agent, summaries |
+| `OPENROUTER_API_KEY` | OpenRouter (same key as the Go engine) for Orchestrator, Messaging Agent, summaries |
 | `GEMINI_API_KEY` | Gemini Live voice previews |
 | `ENGINE_BASE_URL`, `GO_API_KEY_GLOBAL`, `ENGINE_WEBHOOK_SECRET` | Go calling engine (platform `global`) |
 | `APP_ORIGINS`, `APP_URL` | CORS allow-list; base URL for Stripe return links |
