@@ -9,6 +9,7 @@ import { cn } from "@/lib/utils";
 import { SetupShell, setupPath } from "@/features/setup/SetupShell";
 import { ConnectPanel } from "@/features/setup/ConnectPanel";
 import { useCatalogs, useChannelConfigs } from "@/features/setup/hooks";
+import { LoadError } from "@/components/common/LoadError";
 import { useAgentSetup } from "@/features/agents/useAgentSetup";
 import { useAgentKnowledge } from "@/features/knowledge/useAgentKnowledge";
 import { CardSheet } from "@/features/knowledge/CardSheet";
@@ -16,7 +17,7 @@ import type { CardId, OpenCard } from "@/features/knowledge/cards";
 
 export default function LiveStep() {
   const { id = "" } = useParams();
-  const { data } = useAgentSetup(id), { data: k } = useAgentKnowledge(id), { data: cfg } = useChannelConfigs(id), { data: catalogs } = useCatalogs();
+  const { data, isError, refetch } = useAgentSetup(id), { data: k } = useAgentKnowledge(id), { data: cfg } = useChannelConfigs(id), { data: catalogs } = useCatalogs();
   const [open, setOpen] = useState<OpenCard | null>(null);
   const live = k?.agent.status === "live";
   const voice = catalogs?.voices.find((v) => v.name === cfg?.calling?.voice_name)?.display_name, language = catalogs?.languages.find((l) => l.code === cfg?.calling?.language)?.label;
@@ -34,7 +35,7 @@ export default function LiveStep() {
   ] : [];
   return (
     <SetupShell agentId={id} step="live" title={live ? "She's live" : "Ready to go live?"} description={live ? "You can change anything from her page." : "A last look, then link the WhatsApp number your customers already use."} done={live}>
-      {!data ? <Skeleton className="h-40 rounded-2xl" /> : (
+      {!data && isError ? <LoadError what="the check" onRetry={() => void refetch()} /> : !data ? <Skeleton className="h-40 rounded-2xl" /> : (
         <ul className="divide-y rounded-2xl border bg-card">
           {rows.map((r) => (
             <li key={r.key} className="flex items-center gap-3 px-4 py-3">

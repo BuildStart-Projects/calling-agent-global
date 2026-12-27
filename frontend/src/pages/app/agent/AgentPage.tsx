@@ -16,6 +16,8 @@ import { inSetup, useAgents, type AgentSummary } from "@/features/agents/useAgen
 import { useAgentSetup } from "@/features/agents/useAgentSetup";
 import { useAgentControl } from "@/features/agents/useAgentControl";
 import { AgentStatus } from "@/features/agents/AgentStatus";
+import { AgentDot } from "@/features/agents/AgentBadge";
+import { LoadError } from "@/components/common/LoadError";
 import { useAgentKnowledge } from "@/features/knowledge/useAgentKnowledge";
 import { useOpenCard } from "@/features/knowledge/useOpenCard";
 import { AddMenu } from "@/features/knowledge/AddMenu";
@@ -33,17 +35,22 @@ const TABS = [["", "Overview"], ["knowledge", "What she knows"], ["skills", "Ski
 
 export default function AgentPage() {
   const { id = "", tab = "" } = useParams(), navigate = useNavigate();
-  const { data: agents } = useAgents(), { data } = useAgentSetup(id), { data: k } = useAgentKnowledge(id), { role } = useAuth();
+  const list = useAgents(), setup = useAgentSetup(id), knowledge = useAgentKnowledge(id), { role } = useAuth();
+  const agents = list.data, data = setup.data, k = knowledge.data;
   const [open, setOpen] = useOpenCard();
   const [history, setHistory] = useState(false), [adding, setAdding] = useState<string | null>(null), [pausing, setPausing] = useState(false);
   const { busy, control } = useAgentControl();
   const agent = agents?.find((a) => a.id === id), canChange = role === "owner" || role === "admin";
   if (agents && !agent) return <div className="p-8"><EmptyState icon={Bot} title="This agent isn't here" description="It may have been deleted." action={<Button asChild><Link to="/app/agents">See your agents</Link></Button>} /></div>;
+  if (!agents && list.isError) return <div className="p-8"><LoadError what="this agent" onRetry={() => void list.refetch()} /></div>;
   if (!agent) return <div className="space-y-4 p-8"><Skeleton className="h-10 w-64" /><Skeleton className="h-72 rounded-2xl" /></div>;
+  // The overview and the skills need both; voice and connect load what they need themselves.
+  const failed = (tab === "" || tab === "skills") && ((setup.isError && !data) || (knowledge.isError && !k));
   const full = tab === "knowledge";
   return (
-    <div className={cn("flex flex-col", full && "h-[calc(100dvh-8rem)] sm:h-[calc(100dvh-4rem)]")}>
+    <div className={cn("flex flex-col", full && "-mb-8 h-[calc(100dvh-8rem)] sm:h-[calc(100dvh-4rem)]")}>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 pt-5 sm:px-6 lg:px-8">
+        <AgentDot agent={agent} className="h-8 w-8 text-sm" />
         <AgentName key={agent.name} agent={agent} />
         <AgentStatus agent={agent} />
         <div className="ml-auto flex flex-wrap items-center gap-2">
@@ -59,7 +66,8 @@ export default function AgentPage() {
       </nav>
       {full ? <div className="min-h-0 flex-1"><KnowledgeWorkspace key={id} agentId={id} /></div> : (
         <div className="px-4 py-6 sm:px-6 lg:px-8">
-          {tab === "voice" ? <VoiceEditor key={id} agentId={id} inSetup={false} />
+          {failed ? <LoadError what="this agent" onRetry={() => { void setup.refetch(); void knowledge.refetch(); }} />
+            : tab === "voice" ? <VoiceEditor key={id} agentId={id} inSetup={false} />
             : tab === "connect" ? <div className="mx-auto max-w-4xl"><ConnectPanel key={id} agentId={id} blocked={inSetup(agent) && data?.setup.blocking.length ? `First add ${data.setup.blocking.map((m) => m.label).join(" and ")}.` : null} /></div>
             : tab === "skills" ? <SkillsTab agent={agent} data={data} k={k} canChange={canChange} onCard={setOpen} onAdd={setAdding} />
             : <OverviewTab agent={agent} data={data} k={k} canChange={canChange} onCard={setOpen} onAdd={setAdding} onTest={() => navigate(setupPath(id, "test"))} />}
@@ -86,7 +94,7 @@ function AgentName({ agent }: { agent: AgentSummary }) {
     const n = name.trim();
     if (!n || n === agent.name) { setName(agent.name); setEditing(false); return; }
     const { error } = await supabase.from("agents").update({ name: n }).eq("id", agent.id);
-    if (error) { toast.error("Couldn't change the name. Please try again."); return; }
+    if (error) { toast.error(error.code === "23505" ? "Another agent already has this name. Choose a different one." : "Couldn't change the name. Please try again."); return; }
     setEditing(false);
     toast.success("Name changed");
     void qc.invalidateQueries({ queryKey: ["agents"] });

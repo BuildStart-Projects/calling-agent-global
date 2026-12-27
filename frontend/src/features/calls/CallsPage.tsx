@@ -6,6 +6,7 @@ import { AlertTriangle, Bot, Loader2, Pause, Phone, PhoneIncoming, PhoneMissed, 
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
 import { PageBody, PageHeader } from "@/components/common/PageHeader";
+import { LoadError } from "@/components/common/LoadError";
 import { EmptyState } from "@/components/common/EmptyState";
 import { supabase } from "@/lib/supabase";
 import { useAuth } from "@/features/auth/AuthProvider";
@@ -36,7 +37,7 @@ export default function CallsPage() {
   const [filter, setFilter] = useState<(typeof FILTERS)[number][0]>("all");
   const [channel, setChannel] = useState<"all" | "whatsapp" | "landline">("all");
   const [open, setOpen] = useState<Call | null>(null), [params, setParams] = useSearchParams(), wanted = params.get("open");
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, isError, refetch } = useQuery({
     queryKey: ["calls", workspace?.id],
     enabled: Boolean(workspace?.id),
     queryFn: async () => {
@@ -69,7 +70,7 @@ export default function CallsPage() {
           {hasLandline && ([["all", "All lines"], ["whatsapp", "WhatsApp"], ["landline", "Landline"]] as const).map(([k, l]) =>
             <button key={k} onClick={() => setChannel(k)} className={cn("rounded-full px-3 py-1.5 text-sm", channel === k ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground hover:text-foreground")}>{l}</button>)}
         </div>
-        {isLoading ? <Skeleton className="h-64 rounded-xl" /> : !rows.length ? (
+        {isLoading ? <Skeleton className="h-64 rounded-xl" /> : isError && !data ? <LoadError what="your calls" onRetry={() => void refetch()} /> : !rows.length ? (
           <EmptyState icon={Phone} title="No calls yet" description="When customers call your WhatsApp number, your agent answers and the call appears here with a summary." />
         ) : (
           <div className="overflow-hidden rounded-xl border bg-card">

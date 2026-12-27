@@ -9,6 +9,8 @@ import type { UploadItem } from "@/features/documents/useDocumentUpload";
 import { ConfirmCard, Receipt, SuggestionsCard, WhyWeAsk } from "./ChatCards";
 import { eventOf, type ChatMessage, type Orchestrator } from "./useOrchestrator";
 
+export const UPLOAD_CHIP = "Upload a price list";
+
 type Props = {
   agentId: string;
   chat: Orchestrator;
@@ -18,6 +20,8 @@ type Props = {
   doneCard?: React.ReactNode;
   /** Setup asks its own questions: a counter, and "Skip for now". */
   guided?: boolean;
+  /** Show a place to choose a file; called when a file was chosen or it was closed. */
+  askFile?: () => void;
   /** Where the cards are, for the text when the AI can't be reached. */
   cardsHint?: string;
 };
@@ -27,12 +31,13 @@ export function OrchestratorChat({ agentId, chat, ...p }: Props) {
   const [dragging, setDragging] = useState(false);
   const scroller = useRef<HTMLDivElement>(null);
   const [stuckToBottom, setStuckToBottom] = useState(true);
-  const fileInput = useRef<HTMLInputElement>(null);
+  const fileInput = useRef<HTMLInputElement>(null), box = useRef<HTMLTextAreaElement>(null);
 
   useEffect(() => {
     if (stuckToBottom) scroller.current?.scrollTo({ top: scroller.current.scrollHeight, behavior: "smooth" });
   }, [chat.messages, chat.stream, chat.done, chat.aiDown, stuckToBottom]);
 
+  const addFiles = (files: File[]) => { if (files.length) { p.uploads.add(files); p.askFile?.(); } };
   const last = chat.messages.at(-1);
   const suggestions = chat.streaming || last?.role !== "assistant" ? [] : last.suggestions ?? [];
   const canSend = (text.trim().length > 0 || p.uploads.ready.length > 0) && !chat.streaming && !p.uploads.busy;
@@ -46,12 +51,21 @@ export function OrchestratorChat({ agentId, chat, ...p }: Props) {
     setStuckToBottom(true);
   };
 
+  // Setup asks one question at a time; each one can be left for later.
+  const skippable = Boolean(p.guided) && !chat.streaming && !chat.done && last?.role === "assistant" && Boolean(last.questionIndex);
+  /** "Upload a price list" opens the files; a chip that ends in "…" is the start of a sentence, for the owner to finish. */
+  const tap = (s: string) => {
+    if (s === UPLOAD_CHIP) fileInput.current?.click();
+    else if (s.endsWith("…")) { setText(`${s.slice(0, -1).trimEnd()} `); box.current?.focus(); }
+    else submit(s);
+  };
+
   return (
     <div
       className="relative flex h-full min-h-0 flex-col"
       onDragOver={(e) => { e.preventDefault(); setDragging(true); }}
       onDragLeave={(e) => { if (e.currentTarget === e.target) setDragging(false); }}
-      onDrop={(e) => { e.preventDefault(); setDragging(false); p.uploads.add([...e.dataTransfer.files]); }}
+      onDrop={(e) => { e.preventDefault(); setDragging(false); addFiles([...e.dataTransfer.files]); }}
     >
       <AnimatePresence>
         {dragging && (
@@ -72,6 +86,13 @@ export function OrchestratorChat({ agentId, chat, ...p }: Props) {
         className="flex-1 space-y-4 overflow-y-auto px-4 py-6 sm:px-6"
         aria-live="polite"
       >
+        {!p.guided && !chat.loadingHistory && !chat.messages.length && !chat.streaming && !chat.aiDown && !chat.error && (
+          <div className="flex h-full flex-col items-center justify-center px-6 text-center">
+            <Sparkles className="h-6 w-6 text-brand-600 dark:text-brand-300" />
+            <p className="mt-3 font-medium">What should I add or change?</p>
+            <p className="mt-1 max-w-sm text-sm text-muted-foreground">Write it like you'd tell a person, or drop in a price list. You see everything I save, and you can undo it.</p>
+          </div>
+        )}
         {chat.messages.map((m) => <Bubble key={m.id} m={m} agentId={agentId} chat={chat} counter={p.guided} />)}
 
         {chat.streaming && (
@@ -121,14 +142,23 @@ export function OrchestratorChat({ agentId, chat, ...p }: Props) {
       )}
 
       <div className="border-t bg-background/80 px-3 pb-3 pt-2 backdrop-blur sm:px-5">
-        {(suggestions.length > 0 || (p.starterChips?.length && chat.messages.length === 0)) && (
+        {(suggestions.length > 0 || skippable || Boolean(p.starterChips?.length && chat.messages.length === 0)) && (
           <div className="mb-2 flex flex-wrap gap-2">
             {(suggestions.length ? suggestions : p.starterChips ?? []).map((s) => (
-              <button key={s} onClick={() => submit(s)} className="rounded-full border bg-card px-3 py-1.5 text-sm shadow-sm transition-colors hover:border-brand-500/60 hover:bg-accent">{s}</button>
+              <button key={s} onClick={() => tap(s)} className="rounded-full border bg-card px-3 py-1.5 text-sm shadow-sm transition-colors hover:border-brand-500/60 hover:bg-accent">{s}</button>
             ))}
-            {suggestions.length > 0 && p.guided && (
+            {skippable && (
               <button onClick={() => submit("Skip for now — I'll add this later.")} className="rounded-full px-3 py-1.5 text-sm text-muted-foreground hover:text-foreground">Skip for now</button>
             )}
+          </div>
+        )}
+
+        {p.askFile && (
+          <div className="relative mb-2 flex flex-wrap items-center gap-3 rounded-2xl border-2 border-dashed border-brand-500/60 bg-accent/40 p-4 pr-10">
+            <FileText className="h-6 w-6 text-brand-600 dark:text-brand-300" />
+            <div className="min-w-0 flex-1 text-sm"><p className="font-medium">Add your price list, menu or brochure</p><p className="text-xs text-muted-foreground">PDF, photo, Word or text · up to 10 MB. Then press send, and you choose what to add.</p></div>
+            <Button size="sm" onClick={() => fileInput.current?.click()}>Choose a file</Button>
+            <button type="button" onClick={p.askFile} aria-label="Close" className="absolute right-2 top-2 rounded-full p-1.5 text-muted-foreground hover:bg-muted"><X className="h-3.5 w-3.5" /></button>
           </div>
         )}
 
@@ -146,14 +176,15 @@ export function OrchestratorChat({ agentId, chat, ...p }: Props) {
         )}
 
         <div className="flex items-end gap-2 rounded-2xl border bg-card p-2 shadow-sm focus-within:ring-2 focus-within:ring-ring">
-          <input ref={fileInput} type="file" multiple hidden accept=".pdf,.jpg,.jpeg,.png,.webp,.heic,.docx,.txt" onChange={(e) => { p.uploads.add([...(e.target.files ?? [])]); e.target.value = ""; }} />
+          <input ref={fileInput} type="file" multiple hidden accept=".pdf,.jpg,.jpeg,.png,.webp,.heic,.docx,.txt" onChange={(e) => { addFiles([...(e.target.files ?? [])]); e.target.value = ""; }} />
           <Button variant="ghost" size="icon" className="shrink-0" onClick={() => fileInput.current?.click()} aria-label="Attach a file"><Paperclip className="h-5 w-5" /></Button>
           <Textarea
+            ref={box}
             value={text}
             onChange={(e) => setText(e.target.value)}
             onPaste={(e) => {
               const files = [...e.clipboardData.files];
-              if (files.length) { e.preventDefault(); p.uploads.add(files); }
+              if (files.length) { e.preventDefault(); addFiles(files); }
             }}
             onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); if (canSend) submit(); } }}
             placeholder={p.placeholder ?? "Type your answer…"}

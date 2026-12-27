@@ -88,6 +88,15 @@ export const weekProblem = (w: Week): string | null => {
   return null;
 };
 
+/** Takes an hour out of the middle of the longest opening time (at 12:00 when it fits). Null when no time is long enough. */
+export function withBreak(ranges: Array<[string, string]>): Array<[string, string]> | null {
+  const mins = (t: string) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5)), text = (m: number) => `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
+  const long = ranges.map(([a, b], i) => ({ i, a: mins(a), b: mins(b) })).filter((r) => r.b - r.a >= 180).sort((x, y) => y.b - y.a - (x.b - x.a))[0];
+  if (!long) return null;
+  const at = long.a <= 660 && long.b >= 840 ? 720 : Math.round((long.a + long.b - 60) / 2 / 30) * 30;
+  return ranges.flatMap((r, i): Array<[string, string]> => (i === long.i ? [[r[0], text(at)], [text(at + 60), r[1]]] : [r]));
+}
+
 /** Hours for every day of the week; a second range is a break in the middle of the day. */
 export function WeekEditor({ week, onChange }: { week: Week; onChange: (w: Week) => void }) {
   const set = (d: number, r: Array<[string, string]>) => onChange({ ...week, [d]: r });
@@ -110,7 +119,7 @@ export function WeekEditor({ week, onChange }: { week: Week; onChange: (w: Week)
                     {ranges.length > 1 && <button type="button" onClick={() => set(d, ranges.filter((_, j) => j !== i))} className="p-1 text-muted-foreground hover:text-destructive" aria-label="Remove these hours"><X className="h-4 w-4" /></button>}
                   </div>
                 ))}
-                {ranges.length < 3 && <button type="button" onClick={() => set(d, [...ranges, [ranges.at(-1)![1] < "18:00" ? ranges.at(-1)![1] : "18:00", "21:00"]])} className="text-xs text-brand-700 hover:underline dark:text-brand-300">+ Add a break</button>}
+                {ranges.length < 3 && withBreak(ranges) && <button type="button" onClick={() => set(d, withBreak(ranges)!)} className="text-xs text-brand-700 hover:underline dark:text-brand-300">+ Add a break</button>}
               </div>
             ) : <span className="flex h-9 items-center text-sm text-muted-foreground">Closed</span>}
           </div>

@@ -1,6 +1,6 @@
 # Modular agents and skills: plan
 
-Status: **ready for development, nothing is built yet.** Start with the build spec in section 11. First version 2026-12-13, updated 2026-12-17 (section 5: user experience and UI) and 2026-12-24 (skill map, price and discounts, where results show up, agent names and choosing an agent; then checked against the code, corrected, and the build spec added). Based on the current code and the live supabase3 data.
+Status: **built and tested locally (24–27 December 2026), not deployed to supabase3 yet.** What is left is unticked in section 11.12. For how it was meant to work, start with the build spec in section 11. First version 2026-12-13, updated 2026-12-17 (section 5: user experience and UI) and 2026-12-24 (skill map, price and discounts, where results show up, agent names and choosing an agent; then checked against the code, corrected, and the build spec added). Based on the current code and the live supabase3 data.
 
 ---
 
@@ -938,8 +938,8 @@ Build in this order: **A → 0 → 1 → 2 → 4 → 3a → 3b → 5.** Phase 4 
 > - The words "she" and "her" are used for the agent on the new screens.
 
 **A. Agent names and agent selector**
-- [ ] M1, automatic name, rename ✎, colour, one-time rename, "this business" instead of the agent name
-- [ ] Agent selector, agent column, filter chip, `?agent=`, combined calendar
+- [x] M1, automatic name, rename ✎, colour, one-time rename, "this business" instead of the agent name
+- [x] Agent selector, agent column, filter chip, `?agent=`, combined calendar (built 27 December; migration `20261224000045_agent_names.sql`)
 - Done when: two agents in one account can be told apart on every Business page, and with one agent nothing looks different
 
 **0. Safety net**

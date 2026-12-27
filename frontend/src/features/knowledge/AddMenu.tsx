@@ -20,7 +20,7 @@ export function AddMenu({ agentId, skills, onCard, onSkill }: { agentId: string;
     { icon: Package, label: "Service or product", words: "price item catalogue menu", run: () => onCard({ card: "items", skill: used.length === 1 ? used[0]!.key : null, add: true }) },
     { icon: HelpCircle, label: "Common question", words: "faq answer", run: () => onCard({ card: "faqs", add: true }) },
     books ? { icon: CalendarOff, label: "Holiday or special hours", words: "closed day off", run: () => onCard({ card: "days_off", skill: "booking", add: true }) } : { icon: Clock, label: "Opening hours", words: "holiday closed", run: () => onCard({ card: "hours" }) },
-    { icon: FileUp, label: "File or price list", words: "upload pdf photo menu", run: () => navigate(`/app/agents/${agentId}/knowledge`) },
+    { icon: FileUp, label: "File or price list", words: "upload pdf photo menu", run: () => navigate(`/app/agents/${agentId}/knowledge?upload=1`) },
     ...(onSkill ? [{ icon: Puzzle, label: "Skill", words: "bookings orders", run: onSkill }] : []),
     { icon: Megaphone, label: "Campaign", words: "call customers", run: () => navigate("/app/campaigns") },
   ];

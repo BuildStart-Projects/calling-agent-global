@@ -28,6 +28,7 @@ export const setSetup = (qc: QueryClient, id: string, setup: Setup) => qc.setQue
 /** Everything on screen about this agent is loaded again. */
 export function refreshAgent(qc: QueryClient, id: string) {
   for (const k of ["knowledge", "agent-setup", "channel-configs", "history"]) void qc.invalidateQueries({ queryKey: [k, id] });
+  void qc.invalidateQueries({ queryKey: ["booking-setup"] });
   void qc.invalidateQueries({ queryKey: ["agents"] });
 }
 

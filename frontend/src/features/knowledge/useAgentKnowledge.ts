@@ -68,7 +68,9 @@ export function useAgentKnowledge(agentId: string | undefined) {
         supabase.from("documents").select("id,filename,status,digest_summary,created_at,error").eq("agent_id", id).order("created_at", { ascending: false }),
         supabase.from("availability_exceptions").select("date,closed,start_time,end_time,note").eq("agent_id", id).gte("date", new Date(Date.now() - 86_400_000).toISOString().slice(0, 10)).order("date"),
       ]);
-      if (agent.error) throw agent.error;
+      // Never show "nothing here" for something that only failed to load: saving a form then would replace what is there.
+      const failed = [agent, bp, catalog, faqs, rules, settings, docs, daysOff].find((r) => r.error);
+      if (failed) throw failed.error;
       return {
         agent: agent.data as AgentDetail,
         blueprint: (bp.data?.data ?? {}) as BlueprintData,

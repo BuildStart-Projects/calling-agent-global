@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Link, useSearchParams } from "react-router-dom";
+import { Link } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { CalendarDays, ChevronLeft, ChevronRight, Clock, Loader2, MessageCircle, Pencil, Phone, Plus, Settings2 } from "lucide-react";
 import { toast } from "sonner";
@@ -18,6 +18,11 @@ import { addDays, dayKey, fmt, fromZoned, zoned } from "@/lib/tz";
 import { cn } from "@/lib/utils";
 import { everHadSkill, hasSkill, useAgents, type AgentSummary } from "@/features/agents/useAgents";
 import { useAgentSetup } from "@/features/agents/useAgentSetup";
+import { useAgentFilter, useOpenedRow } from "@/features/agents/agent-filter";
+import { AgentDot, AgentFilterChip, AgentTag, agentColor } from "@/features/agents/AgentBadge";
+import { useAuth } from "@/features/auth/AuthProvider";
+import { LoadError } from "@/components/common/LoadError";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { CardSheet } from "@/features/knowledge/CardSheet";
 import { FromLead } from "@/features/results/links";
 import { useAgentKnowledge } from "@/features/knowledge/useAgentKnowledge";
@@ -41,28 +46,52 @@ const STATUS: Record<Booking["status"], { label: string; block: string; chip: st
 };
 const SOURCE_ICON: Record<string, typeof Phone> = { call: Phone, whatsapp: MessageCircle, manual: Pencil, campaign: Phone, playground: MessageCircle };
 
+type SetupOf = { timezone: string; autoConfirm: boolean; rules: Rule[] };
+type Rule = { weekday: number; start_time: string; end_time: string };
+
 export default function BookingsPage() {
-  const { data: agents } = useAgents();
+  const { data, isError, refetch } = useAgents(), { agent, choose } = useAgentFilter();
   // Also agents that took bookings before: their old bookings stay visible.
-  const bookingAgents = useMemo(() => (agents ?? []).filter((a) => everHadSkill(a, "booking")), [agents]);
-  const [params, setParams] = useSearchParams(), wanted = params.get("open"), [first, setFirst] = useState<Booking | null>(null);
-  useEffect(() => {
-    if (!wanted) return;
-    void supabase.from("bookings").select("*").eq("id", wanted).maybeSingle().then(({ data }) => { if (data) { setAgentId((data as Booking).agent_id); setFirst(data as Booking); } setParams({}, { replace: true }); });
-  }, [wanted, setParams]);
-  const [agentId, setAgentId] = useState<string>();
-  useEffect(() => { if (!agentId && bookingAgents[0]) setAgentId(bookingAgents[0].id); }, [bookingAgents, agentId]);
-  if (agents && !bookingAgents.length) return <div className="p-8"><EmptyState icon={CalendarDays} title="No bookings yet" description="Add the Bookings skill to an agent and she fills this calendar." action={<Button asChild><Link to={agents[0] ? `/app/agents/${agents[0].id}/skills` : "/app/new"}>{agents[0] ? "Add Bookings" : "Create an agent"}</Link></Button>} /></div>;
-  return agentId ? <Calendar agentId={agentId} agents={bookingAgents} onAgent={setAgentId} first={first?.agent_id === agentId ? first : null} /> : <div className="p-8"><Skeleton className="h-96 rounded-2xl" /></div>;
+  const all = useMemo(() => (data ?? []).filter((a) => everHadSkill(a, "booking")), [data]);
+  const shown = useMemo(() => (agent ? all.filter((a) => a.id === agent.id) : all), [all, agent]);
+  const [first, setFirst] = useState<Booking | null>(null);
+  useOpenedRow<Booking>("bookings", setFirst);
+  if (!data) return <div className="p-8">{isError ? <LoadError what="your bookings" onRetry={() => void refetch()} /> : <Skeleton className="h-96 rounded-2xl" />}</div>;
+  if (!shown.length) {
+    const to = agent ?? data[0];
+    return (
+      <div className="space-y-4 p-4 sm:p-8">
+        <AgentFilterChip />
+        <EmptyState icon={CalendarDays} title={agent ? `${agent.name} doesn't take bookings` : "No bookings yet"} description="Add the Bookings skill to an agent and she fills this calendar."
+          action={<div className="flex flex-wrap justify-center gap-2"><Button asChild><Link to={to ? `/app/agents/${to.id}/skills` : "/app/new"}>{to ? "Add Bookings" : "Create an agent"}</Link></Button>{agent && all.length > 0 && <Button variant="outline" onClick={() => choose(null)}>Show all agents</Button>}</div>} />
+      </div>
+    );
+  }
+  return <Calendar key={shown.length === 1 ? shown[0]!.id : "all"} agents={shown} first={first && shown.some((a) => a.id === first.agent_id) ? first : null} onOpened={() => setFirst(null)} />;
 }
 
-function Calendar({ agentId, agents, onAgent, first }: { agentId: string; agents: AgentSummary[]; onAgent: (id: string) => void; /** Opened from a link. */ first: Booking | null }) {
-  const isMobile = useIsMobile();
-  const qc = useQueryClient();
-  const { data: k } = useAgentKnowledge(agentId), { data: setup } = useAgentSetup(agentId);
+/** One agent's calendar, or one calendar for several agents, each in its own colour. */
+function Calendar({ agents, first, onOpened }: { agents: AgentSummary[]; /** Opened from a link. */ first: Booking | null; onOpened: () => void }) {
+  const isMobile = useIsMobile(), qc = useQueryClient(), { workspace } = useAuth();
+  const one = agents.length === 1 ? agents[0]! : null, ids = agents.map((a) => a.id), idsKey = ids.join(","), byId = (id: string) => agents.find((a) => a.id === id);
   // An agent that no longer books doesn't make confirmation calls either.
-  const agent = agents.find((a) => a.id === agentId), books = Boolean(agent && hasSkill(agent, "booking"));
-  const tz = k?.bookingSettings?.timezone ?? "UTC";
+  const books = (id: string) => { const a = byId(id); return Boolean(a && hasSkill(a, "booking")); }, taking = agents.filter((a) => books(a.id));
+  const setup = useQuery({
+    queryKey: ["booking-setup", idsKey],
+    queryFn: async () => {
+      const [s, r] = await Promise.all([
+        supabase.from("booking_settings").select("agent_id,timezone,auto_confirm_calls").in("agent_id", ids),
+        supabase.from("availability_rules").select("agent_id,weekday,start_time,end_time").in("agent_id", ids),
+      ]);
+      if (s.error ?? r.error) throw s.error ?? r.error;
+      const rules = (r.data ?? []) as Array<Rule & { agent_id: string }>;
+      return Object.fromEntries(((s.data ?? []) as Array<{ agent_id: string; timezone: string; auto_confirm_calls: boolean | null }>)
+        .map((x) => [x.agent_id, { timezone: x.timezone, autoConfirm: x.auto_confirm_calls ?? true, rules: rules.filter((y) => y.agent_id === x.agent_id) }])) as Record<string, SetupOf>;
+    },
+  });
+  const k = setup.data, zones = [...new Set(Object.values(k ?? {}).map((x) => x.timezone))], tzOf = (id: string) => k?.[id]?.timezone ?? workspace?.timezone ?? "UTC";
+  // Agents in different time zones are shown together in the account's own time zone; their opening hours can't be drawn then.
+  const tz = zones.length === 1 ? zones[0]! : workspace?.timezone ?? "UTC", rules = zones.length > 1 ? null : Object.values(k ?? {}).flatMap((x) => x.rules);
   const [view, setView] = useState<View>("week");
   useEffect(() => { if (isMobile) setView("day"); }, [isMobile]);
   const today = zoned(new Date(), tz);
@@ -70,12 +99,13 @@ function Calendar({ agentId, agents, onAgent, first }: { agentId: string; agents
   const [showCancelled, setShowCancelled] = useState(false);
   const [openBooking, setOpenBooking] = useState<Booking | null>(null);
   const [newAt, setNewAt] = useState<Date | null | undefined>(undefined);
-  const [hoursOpen, setHoursOpen] = useState(false);
+  const [hoursOf, setHoursOf] = useState<string | null>(null);
   const ready = Boolean(k);
   useEffect(() => {
     if (!first || !ready) return;
     const z = zoned(new Date(first.starts_at), tz);
-    setAnchor({ y: z.y, m: z.m, d: z.d }); setShowCancelled(first.status === "cancelled"); setOpenBooking(first);
+    setAnchor({ y: z.y, m: z.m, d: z.d }); setShowCancelled(first.status === "cancelled"); setOpenBooking(first); onOpened();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [first, ready, tz]);
 
   const range = useMemo(() => {
@@ -90,19 +120,23 @@ function Calendar({ agentId, agents, onAgent, first }: { agentId: string; agents
   const endDay = addDays(range.start, range.days);
   const toUtc = fromZoned(endDay.y, endDay.m, endDay.d, 0, 0, tz);
 
-  const { data: bookings, isLoading } = useQuery({
-    queryKey: ["bookings", agentId, fromUtc.toISOString(), toUtc.toISOString()],
-    queryFn: async () => (await supabase.from("bookings").select("*").eq("agent_id", agentId).eq("is_test", false).gte("starts_at", fromUtc.toISOString()).lt("starts_at", toUtc.toISOString()).order("starts_at")).data as Booking[],
+  const { data: bookings, isLoading, isError, refetch } = useQuery({
+    queryKey: ["bookings", idsKey, fromUtc.toISOString(), toUtc.toISOString()],
+    queryFn: async () => {
+      const { data, error } = await supabase.from("bookings").select("*").in("agent_id", ids).eq("is_test", false).gte("starts_at", fromUtc.toISOString()).lt("starts_at", toUtc.toISOString()).order("starts_at");
+      if (error) throw error;
+      return data as Booking[];
+    },
   });
   useEffect(() => {
-    const ch = supabase.channel(`bookings-${agentId}`).on("postgres_changes", { event: "*", schema: "public", table: "bookings", filter: `agent_id=eq.${agentId}` }, () => qc.invalidateQueries({ queryKey: ["bookings", agentId] })).subscribe();
+    const ch = supabase.channel(`bookings-${idsKey.slice(0, 100)}`).on("postgres_changes", { event: "*", schema: "public", table: "bookings", filter: `agent_id=in.(${idsKey})` }, () => qc.invalidateQueries({ queryKey: ["bookings"] })).subscribe();
     return () => { supabase.removeChannel(ch); };
-  }, [agentId, qc]);
+  }, [idsKey, qc]);
   const visible = (bookings ?? []).filter((b) => showCancelled || b.status !== "cancelled");
 
-  const rules = k?.rules ?? [];
-  const minHour = Math.max(0, Math.min(8, ...rules.map((r) => Number(r.start_time.slice(0, 2)))) - 1);
-  const maxHour = Math.min(24, Math.max(19, ...rules.map((r) => Number(r.end_time.slice(0, 2)) + (r.end_time.slice(3, 5) !== "00" ? 1 : 0))) + 1);
+  const drawn = rules ?? [];
+  const minHour = Math.max(0, Math.min(8, ...drawn.map((r) => Number(r.start_time.slice(0, 2)))) - 1);
+  const maxHour = Math.min(24, Math.max(19, ...drawn.map((r) => Number(r.end_time.slice(0, 2)) + (r.end_time.slice(3, 5) !== "00" ? 1 : 0))) + 1);
   const step = (dir: number) => setAnchor((a) => view === "month" ? { y: a.m + dir > 12 ? a.y + 1 : a.m + dir < 1 ? a.y - 1 : a.y, m: ((a.m - 1 + dir + 12) % 12) + 1, d: 1 } : addDays(a, dir * (view === "week" ? 7 : 1)));
   const title = view === "month"
     ? fmt(fromZoned(anchor.y, anchor.m, 15, 12, 0, tz), tz, { month: "long", year: "numeric" })
@@ -114,14 +148,19 @@ function Calendar({ agentId, agents, onAgent, first }: { agentId: string; agents
   const queuedCalls = (bookings ?? []).filter((b) => b.confirm_call_status === "queued").length;
 
   return (
-    <div className="flex h-[calc(100dvh-4rem)] flex-col pb-16 sm:pb-0">
+    <div className="-mb-24 flex h-[calc(100dvh-4rem)] flex-col pb-16 sm:-mb-8 sm:pb-0">
       <div className="flex flex-wrap items-center gap-2 border-b px-4 py-3 sm:px-6">
         <h1 className="mr-2 text-lg font-semibold">Bookings</h1>
-        {agents.length > 1 && <Select value={agentId} onValueChange={onAgent}><SelectTrigger className="h-9 w-44"><SelectValue /></SelectTrigger><SelectContent>{agents.map((a) => <SelectItem key={a.id} value={a.id}>{a.name}</SelectItem>)}</SelectContent></Select>}
+        <AgentFilterChip />
         <div className="ml-auto flex flex-wrap items-center gap-2">
-          {books && k?.bookingSettings && <AutoConfirmSwitch key={agentId} agentId={agentId} value={k.bookingSettings.auto_confirm_calls ?? true} onChanged={() => qc.invalidateQueries({ queryKey: ["knowledge", agentId] })} />}
-          {books && <ConfirmAllButton kind="booking" agentId={agentId} queuedCount={queuedCalls} />}
-          <Button variant="outline" size="sm" onClick={() => setHoursOpen(true)}><Settings2 className="mr-1 h-4 w-4" /><span className="hidden sm:inline">Availability</span></Button>
+          {one && books(one.id) && k?.[one.id] && <AutoConfirmSwitch key={one.id} agentId={one.id} value={k[one.id]!.autoConfirm} onChanged={() => { void qc.invalidateQueries({ queryKey: ["knowledge", one.id] }); void qc.invalidateQueries({ queryKey: ["booking-setup"] }); }} />}
+          {taking.length > 0 && <ConfirmAllButton kind="booking" agentId={one?.id} queuedCount={queuedCalls} />}
+          {one ? <Button variant="outline" size="sm" onClick={() => setHoursOf(one.id)}><Settings2 className="mr-1 h-4 w-4" /><span className="hidden sm:inline">Availability</span></Button> : (
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild><Button variant="outline" size="sm" aria-label="Availability"><Settings2 className="mr-1 h-4 w-4" /><span className="hidden sm:inline">Availability</span></Button></DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-60"><DropdownMenuLabel className="text-xs font-normal text-muted-foreground">Whose booking hours?</DropdownMenuLabel>{agents.map((a) => <DropdownMenuItem key={a.id} onSelect={() => setHoursOf(a.id)} className="gap-2.5"><AgentDot agent={a} /><span className="truncate">{a.name}</span></DropdownMenuItem>)}</DropdownMenuContent>
+            </DropdownMenu>
+          )}
           <Button size="sm" onClick={() => setNewAt(null)}><Plus className="mr-1 h-4 w-4" />New booking</Button>
         </div>
       </div>
@@ -139,10 +178,14 @@ function Calendar({ agentId, agents, onAgent, first }: { agentId: string; agents
         </div>
       </div>
 
-      {isLoading || !k ? <div className="p-6"><Skeleton className="h-96" /></div> : view === "month" ? (
-        <MonthGrid days={days} month={anchor.m} bookings={visible} tz={tz} today={today} onDay={(d) => { setAnchor(d); setView("day"); }} />
+      {!one && (
+        <ul className="flex flex-wrap items-center gap-x-4 gap-y-1 px-4 pb-2.5 sm:px-6" aria-label="Agents in this calendar">{agents.map((a) => <li key={a.id}><AgentTag agent={a} /></li>)}</ul>
+      )}
+      {(setup.isError && !k) || (isError && !bookings) ? <div className="p-6"><LoadError what="your bookings" onRetry={() => { void setup.refetch(); void refetch(); }} /></div>
+      : isLoading || !k ? <div className="p-6"><Skeleton className="h-96" /></div> : view === "month" ? (
+        <MonthGrid days={days} month={anchor.m} bookings={visible} tz={tz} today={today} agentOf={one ? undefined : byId} onDay={(d) => { setAnchor(d); setView("day"); }} />
       ) : view === "day" && isMobile ? (
-        <DayAgenda day={anchor} bookings={visible} tz={tz} onOpen={setOpenBooking} />
+        <DayAgenda day={anchor} bookings={visible} tz={tz} agentOf={one ? undefined : byId} onOpen={setOpenBooking} />
       ) : (
         <div className="flex min-h-0 flex-1">
           <div className="min-w-0 flex-1 overflow-auto">
@@ -150,7 +193,7 @@ function Calendar({ agentId, agents, onAgent, first }: { agentId: string; agents
               <div />
               {days.map((d) => {
                 const isToday = d.y === today.y && d.m === today.m && d.d === today.d;
-                const exc = k.rules.length && !k.rules.some((r) => r.weekday === d.dow);
+                const exc = drawn.length && !drawn.some((r) => r.weekday === d.dow);
                 return (
                   <div key={dayKey(d)} className="border-l px-2 py-2 text-center">
                     <p className="text-[11px] uppercase text-muted-foreground">{["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][d.dow]}</p>
@@ -165,7 +208,7 @@ function Calendar({ agentId, agents, onAgent, first }: { agentId: string; agents
                 {Array.from({ length: maxHour - minHour }, (_, i) => <span key={i} className="absolute right-2 -translate-y-2 text-[10px] text-muted-foreground" style={{ top: i * HOUR_PX }}>{String(minHour + i).padStart(2, "0")}:00</span>)}
               </div>
               {days.map((d) => (
-                <DayColumn key={dayKey(d)} day={d} tz={tz} minHour={minHour} maxHour={maxHour} rules={k.rules} bookings={visible} today={today}
+                <DayColumn key={dayKey(d)} day={d} tz={tz} minHour={minHour} maxHour={maxHour} rules={rules} bookings={visible} today={today} agentOf={one ? undefined : byId}
                   onOpen={setOpenBooking} onEmpty={(at) => setNewAt(at)} />
               ))}
             </div>
@@ -176,13 +219,14 @@ function Calendar({ agentId, agents, onAgent, first }: { agentId: string; agents
               <li key={b.id}><button onClick={() => setOpenBooking(b)} className="w-full rounded-lg border p-2.5 text-left text-sm hover:bg-muted/50">
                 <p className="font-medium">{b.customer_name ?? "Customer"}</p>
                 <p className="text-xs text-muted-foreground">{b.service_name ?? "Appointment"} · {fmt(new Date(b.starts_at), tz, { weekday: "short", hour: "2-digit", minute: "2-digit" })}</p>
+                {!one && <AgentTag agent={byId(b.agent_id)} className="mt-1" />}
                 <ConfirmStatusBadge status={b.confirm_call_status} confirmedAt={b.customer_confirmed_at} className="mt-1.5" />
               </button></li>))}</ul> : <p className="mt-3 text-sm text-muted-foreground">Nothing scheduled in this range.</p>}
             <div className="mt-6 space-y-1.5 text-xs text-muted-foreground">
               <p className="flex items-center gap-2"><span className="h-3 w-3 rounded bg-brand-50 ring-1 ring-brand-500/30" />Available</p>
               <p className="flex items-center gap-2"><span className="hatched h-3 w-3 rounded" />Closed</p>
-              <p className="flex items-center gap-2"><span className="h-3 w-3 rounded bg-brand-600" />Confirmed</p>
-              <p className="flex items-center gap-2"><span className="h-3 w-3 rounded border border-dashed border-warning bg-warning/15" />Pending</p>
+              <p className="flex items-center gap-2"><span className={cn("h-3 w-3 rounded", one ? "bg-brand-600" : "bg-foreground/60")} />Confirmed{!one && " (in the agent's colour)"}</p>
+              <p className="flex items-center gap-2"><span className={cn("h-3 w-3 rounded border border-dashed", one ? "border-warning bg-warning/15" : "border-foreground/60")} />Pending</p>
               <p className="flex items-center gap-2"><CheckCircle2 className="h-3 w-3 text-brand-600" />Confirmed by the customer</p>
             </div>
           </aside>
@@ -190,19 +234,33 @@ function Calendar({ agentId, agents, onAgent, first }: { agentId: string; agents
       )}
 
       <Sheet open={Boolean(openBooking)} onOpenChange={(o) => !o && setOpenBooking(null)}>
-        <SheetContent className="w-full sm:max-w-md">{liveOpen && <BookingDetail booking={liveOpen} tz={tz} books={books} onDone={() => { setOpenBooking(null); qc.invalidateQueries({ queryKey: ["bookings", agentId] }); }} />}</SheetContent>
+        <SheetContent className="w-full sm:max-w-md">{liveOpen && <BookingDetail booking={liveOpen} tz={tzOf(liveOpen.agent_id)} books={books(liveOpen.agent_id)} agent={one ? undefined : byId(liveOpen.agent_id)} onDone={() => { setOpenBooking(null); qc.invalidateQueries({ queryKey: ["bookings"] }); }} />}</SheetContent>
       </Sheet>
-      {newAt !== undefined && k && <NewBookingDialog agentId={agentId} tz={tz} at={newAt} services={k.catalog.filter((c) => c.bookable)} onClose={() => setNewAt(undefined)} onSaved={() => qc.invalidateQueries({ queryKey: ["bookings", agentId] })} />}
-      <CardSheet k={k} skills={setup?.skills ?? []} open={hoursOpen ? { card: "booking_hours", skill: "booking" } : null} onClose={() => setHoursOpen(false)} />
+      {newAt !== undefined && k && <NewBookingDialog agents={one ? [one] : taking.length ? taking : agents} tzOf={tzOf} at={newAt} onClose={() => setNewAt(undefined)} onSaved={() => qc.invalidateQueries({ queryKey: ["bookings"] })} />}
+      <HoursSheet agentId={hoursOf} onClose={() => { setHoursOf(null); void qc.invalidateQueries({ queryKey: ["booking-setup"] }); }} />
     </div>
   );
 }
 
-function DayColumn({ day, tz, minHour, maxHour, rules, bookings, today, onOpen, onEmpty }: {
-  day: { y: number; m: number; d: number; dow: number }; tz: string; minHour: number; maxHour: number; rules: Array<{ weekday: number; start_time: string; end_time: string }>;
+/** The booking hours form of one agent, over the calendar. */
+function HoursSheet({ agentId, onClose }: { agentId: string | null; onClose: () => void }) {
+  const { data: k } = useAgentKnowledge(agentId ?? undefined), { data: setup } = useAgentSetup(agentId ?? undefined);
+  return <CardSheet k={k} skills={setup?.skills ?? []} open={agentId ? { card: "booking_hours", skill: "booking" } : null} onClose={onClose} />;
+}
+
+type AgentOf = ((id: string) => AgentSummary | undefined) | undefined;
+/** How a booking looks. With several agents in one calendar the colour is the agent's: filled when confirmed, dashed while pending. */
+function blockClass(b: Booking, agentOf: AgentOf) {
+  if (!agentOf || !["confirmed", "pending"].includes(b.status)) return STATUS[b.status].block;
+  const c = agentColor(agentOf(b.agent_id));
+  return b.status === "confirmed" ? cn(c.solid, "text-white") : cn(c.soft, "border-dashed text-foreground");
+}
+
+function DayColumn({ day, tz, minHour, maxHour, rules, bookings, today, agentOf, onOpen, onEmpty }: {
+  day: { y: number; m: number; d: number; dow: number }; tz: string; minHour: number; maxHour: number; /** Null: opening hours aren't drawn. */ rules: Rule[] | null; agentOf: AgentOf;
   bookings: Booking[]; today: { y: number; m: number; d: number; h: number; min: number }; onOpen: (b: Booking) => void; onEmpty: (at: Date) => void;
 }) {
-  const dayRules = rules.filter((r) => r.weekday === day.dow);
+  const dayRules = (rules ?? []).filter((r) => r.weekday === day.dow);
   const toPx = (h: number, m: number) => ((h - minHour) + m / 60) * HOUR_PX;
   const items = bookings.filter((b) => { const z = zoned(new Date(b.starts_at), tz); return z.y === day.y && z.m === day.m && z.d === day.d; });
   // side-by-side lanes for overlaps
@@ -213,7 +271,7 @@ function DayColumn({ day, tz, minHour, maxHour, rules, bookings, today, onOpen, 
   }
   const isToday = day.y === today.y && day.m === today.m && day.d === today.d;
   return (
-    <div className={cn("relative border-l", !dayRules.length && "hatched")}
+    <div className={cn("relative border-l", rules && !dayRules.length && "hatched")}
       onClick={(e) => {
         if (e.target !== e.currentTarget) return;
         const rect = (e.currentTarget as HTMLDivElement).getBoundingClientRect();
@@ -231,7 +289,7 @@ function DayColumn({ day, tz, minHour, maxHour, rules, bookings, today, onOpen, 
         const top = toPx(s.h, s.min); const height = Math.max(24, toPx(e.h, e.min) - top - 2);
         const Icon = SOURCE_ICON[b.source] ?? Pencil;
         return (
-          <button key={b.id} onClick={() => onOpen(b)} className={cn("absolute z-[6] overflow-hidden rounded-md border px-1.5 py-1 text-left text-[11px] leading-tight shadow-sm transition-transform hover:scale-[1.02]", STATUS[b.status].block)}
+          <button key={b.id} onClick={() => onOpen(b)} className={cn("absolute z-[6] overflow-hidden rounded-md border px-1.5 py-1 text-left text-[11px] leading-tight shadow-sm transition-transform hover:scale-[1.02]", blockClass(b, agentOf))} title={agentOf?.(b.agent_id)?.name}
             style={{ top: top + 1, height, left: `calc(${(li / lanes.length) * 100}% + 2px)`, width: `calc(${100 / lanes.length}% - 4px)` }}>
             <span className="flex items-center gap-1 font-semibold"><Icon className="h-3 w-3 shrink-0" /><span className="truncate">{b.customer_name ?? "Customer"}</span>{b.customer_confirmed_at && <CheckCircle2 className="ml-auto h-3 w-3 shrink-0" aria-label="Confirmed by the customer" />}</span>
             <span className="block truncate opacity-90">{b.service_name ?? "Appointment"}</span>
@@ -243,7 +301,7 @@ function DayColumn({ day, tz, minHour, maxHour, rules, bookings, today, onOpen, 
   );
 }
 
-function MonthGrid({ days, month, bookings, tz, today, onDay }: { days: Array<{ y: number; m: number; d: number; dow: number }>; month: number; bookings: Booking[]; tz: string; today: { y: number; m: number; d: number }; onDay: (d: { y: number; m: number; d: number }) => void }) {
+function MonthGrid({ days, month, bookings, tz, today, agentOf, onDay }: { agentOf: AgentOf; days: Array<{ y: number; m: number; d: number; dow: number }>; month: number; bookings: Booking[]; tz: string; today: { y: number; m: number; d: number }; onDay: (d: { y: number; m: number; d: number }) => void }) {
   const byDay = new Map<string, Booking[]>();
   for (const b of bookings) { const z = zoned(new Date(b.starts_at), tz); const key = dayKey(z); byDay.set(key, [...(byDay.get(key) ?? []), b]); }
   return (
@@ -256,7 +314,7 @@ function MonthGrid({ days, month, bookings, tz, today, onDay }: { days: Array<{ 
           <button key={dayKey(d)} onClick={() => onDay(d)} className={cn("min-h-[92px] border-b border-l p-2 text-left hover:bg-muted/40", d.m !== month && "bg-muted/30 text-muted-foreground")}>
             <span className={cn("inline-flex h-6 w-6 items-center justify-center rounded-full text-xs font-semibold", isToday && "bg-primary text-primary-foreground")}>{d.d}</span>
             <div className="mt-1 space-y-0.5">
-              {list.slice(0, 3).map((b) => <p key={b.id} className={cn("truncate rounded px-1 text-[10px]", STATUS[b.status].chip)}>{fmt(new Date(b.starts_at), tz, { hour: "2-digit", minute: "2-digit" })} {b.customer_name ?? ""}</p>)}
+              {list.slice(0, 3).map((b) => <p key={b.id} className={cn("truncate rounded px-1 text-[10px]", agentOf && ["confirmed", "pending"].includes(b.status) ? cn("border", blockClass(b, agentOf)) : STATUS[b.status].chip)}>{fmt(new Date(b.starts_at), tz, { hour: "2-digit", minute: "2-digit" })} {b.customer_name ?? ""}</p>)}
               {list.length > 3 && <p className="text-[10px] text-muted-foreground">+{list.length - 3} more</p>}
             </div>
           </button>
@@ -266,7 +324,7 @@ function MonthGrid({ days, month, bookings, tz, today, onDay }: { days: Array<{ 
   );
 }
 
-function DayAgenda({ day, bookings, tz, onOpen }: { day: { y: number; m: number; d: number }; bookings: Booking[]; tz: string; onOpen: (b: Booking) => void }) {
+function DayAgenda({ day, bookings, tz, agentOf, onOpen }: { agentOf: AgentOf; day: { y: number; m: number; d: number }; bookings: Booking[]; tz: string; onOpen: (b: Booking) => void }) {
   const list = bookings.filter((b) => { const z = zoned(new Date(b.starts_at), tz); return z.y === day.y && z.m === day.m && z.d === day.d; });
   if (!list.length) return <div className="p-6"><EmptyState icon={CalendarDays} title="No bookings this day" description="New bookings from calls and chats appear here instantly." /></div>;
   return (
@@ -274,7 +332,7 @@ function DayAgenda({ day, bookings, tz, onOpen }: { day: { y: number; m: number;
       {list.map((b) => (
         <li key={b.id}><button onClick={() => onOpen(b)} className="flex w-full items-center gap-3 rounded-xl border bg-card p-3 text-left">
           <span className="w-14 text-sm font-semibold tabular">{fmt(new Date(b.starts_at), tz, { hour: "2-digit", minute: "2-digit" })}</span>
-          <span className="min-w-0 flex-1"><span className="block truncate font-medium">{b.customer_name ?? "Customer"}</span><span className="block truncate text-xs text-muted-foreground">{b.service_name ?? "Appointment"}</span></span>
+          <span className="min-w-0 flex-1"><span className="block truncate font-medium">{b.customer_name ?? "Customer"}</span><span className="block truncate text-xs text-muted-foreground">{b.service_name ?? "Appointment"}</span>{agentOf && <AgentTag agent={agentOf(b.agent_id)} />}</span>
           <span className="flex flex-col items-end gap-1"><span className={cn("rounded-full px-2 py-0.5 text-[11px]", STATUS[b.status].chip)}>{STATUS[b.status].label}</span><ConfirmStatusBadge status={b.confirm_call_status} confirmedAt={b.customer_confirmed_at} /></span>
         </button></li>
       ))}
@@ -282,7 +340,7 @@ function DayAgenda({ day, bookings, tz, onOpen }: { day: { y: number; m: number;
   );
 }
 
-function BookingDetail({ booking: b, tz, books, onDone }: { booking: Booking; tz: string; books: boolean; onDone: () => void }) {
+function BookingDetail({ booking: b, tz, books, agent, onDone }: { booking: Booking; tz: string; books: boolean; /** Named when there are several. */ agent?: AgentSummary; onDone: () => void }) {
   const [busy, setBusy] = useState<string | null>(null);
   const [newTime, setNewTime] = useState("");
   const setStatus = async (status: Booking["status"]) => {
@@ -305,6 +363,7 @@ function BookingDetail({ booking: b, tz, books, onDone }: { booking: Booking; tz
       <SheetHeader>
         <SheetTitle className="flex items-center gap-2">{b.customer_name ?? "Customer"} <span className={cn("rounded-full px-2 py-0.5 text-xs font-medium", STATUS[b.status].chip)}>{STATUS[b.status].label}</span></SheetTitle>
         <p className="text-sm text-muted-foreground">{b.ref}{b.is_test && " · test booking"}</p>
+        <AgentTag agent={agent} />
         <div><FromLead kind="booking" id={b.id} /></div>
       </SheetHeader>
       {books && ["confirmed", "pending"].includes(b.status) && !b.is_test && new Date(b.starts_at) > new Date() && (b.customer_phone || b.contact_id) && (
@@ -343,10 +402,12 @@ function BookingDetail({ booking: b, tz, books, onDone }: { booking: Booking; tz
   );
 }
 
-function NewBookingDialog({ agentId, tz, at, services, onClose, onSaved }: { agentId: string; tz: string; at: Date | null; services: Array<{ id: string; name: string; duration_minutes: number | null }>; onClose: () => void; onSaved: () => void }) {
-  const z = at ? zoned(at, tz) : null;
+function NewBookingDialog({ agents, tzOf, at, onClose, onSaved }: { agents: AgentSummary[]; tzOf: (id: string) => string; at: Date | null; onClose: () => void; onSaved: () => void }) {
+  const [agentId, setAgentId] = useState(agents[0]!.id), tz = tzOf(agentId);
+  const { data: k } = useAgentKnowledge(agentId), services = (k?.catalog ?? []).filter((c) => c.bookable);
+  const z = at ? zoned(at, tzOf(agents[0]!.id)) : null;
   const [when, setWhen] = useState(z ? `${z.y}-${String(z.m).padStart(2, "0")}-${String(z.d).padStart(2, "0")}T${String(z.h).padStart(2, "0")}:${String(z.min).padStart(2, "0")}` : "");
-  const [service, setService] = useState(services[0]?.id ?? "");
+  const [picked, setService] = useState(""), service = services.some((s) => s.id === picked) ? picked : services[0]?.id ?? "";
   const [name, setName] = useState("");
   const [phone, setPhone] = useState("");
   const [notes, setNotes] = useState("");
@@ -369,6 +430,11 @@ function NewBookingDialog({ agentId, tz, at, services, onClose, onSaved }: { age
       <DialogContent className="sm:max-w-md">
         <DialogHeader><DialogTitle>New booking</DialogTitle><DialogDescription>Times are in {tz}.</DialogDescription></DialogHeader>
         <div className="space-y-4">
+          {agents.length > 1 && (
+            <div className="space-y-1.5"><Label>Agent</Label>
+              <Select value={agentId} onValueChange={(v) => { setAgentId(v); setOutside(false); }}><SelectTrigger aria-label="Agent"><SelectValue /></SelectTrigger><SelectContent>{agents.map((a) => <SelectItem key={a.id} value={a.id}>{a.name}</SelectItem>)}</SelectContent></Select>
+            </div>
+          )}
           <div className="space-y-1.5"><Label>Service</Label>
             <Select value={service} onValueChange={setService}><SelectTrigger><SelectValue placeholder="Choose a service" /></SelectTrigger><SelectContent>{services.map((s) => <SelectItem key={s.id} value={s.id}>{s.name}{s.duration_minutes ? ` · ${s.duration_minutes} min` : ""}</SelectItem>)}</SelectContent></Select>
           </div>
@@ -382,7 +448,7 @@ function NewBookingDialog({ agentId, tz, at, services, onClose, onSaved }: { age
         </div>
         <DialogFooter>
           <Button variant="ghost" onClick={onClose}>Cancel</Button>
-          {outside ? <Button onClick={() => save(true)} disabled={busy}>Book anyway</Button> : <Button onClick={() => save(false)} disabled={busy || !name.trim() || !when}>{busy && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}Book</Button>}
+          {outside ? <Button onClick={() => save(true)} disabled={busy}>Book anyway</Button> : <Button onClick={() => save(false)} disabled={busy || !name.trim() || !when || !k}>{busy && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}Book</Button>}
         </DialogFooter>
       </DialogContent>
     </Dialog>

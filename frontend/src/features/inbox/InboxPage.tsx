@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Skeleton } from "@/components/ui/skeleton";
+import { LoadError } from "@/components/common/LoadError";
 import { EmptyState } from "@/components/common/EmptyState";
 import { callFunction, supabase } from "@/lib/supabase";
 import { useAuth } from "@/features/auth/AuthProvider";
@@ -31,7 +32,7 @@ export default function InboxPage() {
   const selected = params.get("c");
   const agentIds = (agents ?? []).map((a) => a.id);
 
-  const { data: convos, isLoading } = useQuery({
+  const { data: convos, isLoading, isError, refetch } = useQuery({
     queryKey: ["conversations", agentIds.join(",")],
     enabled: agentIds.length > 0,
     queryFn: async () => {
@@ -63,7 +64,7 @@ export default function InboxPage() {
   if (agents && !agents.length) return <div className="p-8"><EmptyState icon={InboxIcon} title="No conversations yet" description="Create and connect an agent — WhatsApp conversations will appear here." /></div>;
 
   return (
-    <div className="flex h-[calc(100dvh-4rem)] pb-16 sm:pb-0">
+    <div className="-mb-24 flex h-[calc(100dvh-4rem)] pb-16 sm:-mb-8 sm:pb-0">
       <aside className={cn("flex w-full flex-col border-r md:w-[340px]", current && "hidden md:flex")}>
         <div className="space-y-3 border-b p-4">
           <h1 className="text-lg font-semibold">Inbox</h1>
@@ -71,7 +72,7 @@ export default function InboxPage() {
           <div className="flex gap-1 overflow-x-auto">{FILTERS.map(([k, l]) => <button key={k} onClick={() => setFilter(k)} className={cn("whitespace-nowrap rounded-full px-2.5 py-1 text-xs", filter === k ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground")}>{l}</button>)}</div>
         </div>
         <div className="flex-1 overflow-y-auto">
-          {isLoading ? <div className="space-y-2 p-4">{[0, 1, 2].map((i) => <Skeleton key={i} className="h-14" />)}</div> : !list.length ? (
+          {isLoading ? <div className="space-y-2 p-4">{[0, 1, 2].map((i) => <Skeleton key={i} className="h-14" />)}</div> : isError && !convos ? <LoadError what="your chats" className="m-4" onRetry={() => void refetch()} /> : !list.length ? (
             <p className="p-8 text-center text-sm text-muted-foreground">No conversations here.</p>
           ) : list.map((c) => (
             <button key={c.id} onClick={() => select(c.id)} className={cn("flex w-full gap-3 border-b px-4 py-3 text-left hover:bg-muted/50", c.id === selected && "bg-accent/60")}>

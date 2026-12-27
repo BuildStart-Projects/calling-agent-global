@@ -1,7 +1,7 @@
 import { Link } from "react-router-dom";
 import { motion } from "framer-motion";
 import {
-  ArrowRight, Bot, CalendarCheck, CheckCircle2, Circle, MessageCircle, Phone, Plus, QrCode, Sparkles, UserRoundCheck, Zap,
+  ArrowRight, CalendarCheck, CheckCircle2, Circle, MessageCircle, Phone, Plus, QrCode, Sparkles, UserRoundCheck, Zap,
 } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
@@ -11,6 +11,8 @@ import { PageBody, PageHeader } from "@/components/common/PageHeader";
 import { useAuth } from "@/features/auth/AuthProvider";
 import { inSetup, skillNames, useAgents, waLoggedOut, type AgentSummary } from "@/features/agents/useAgents";
 import { AgentStatus } from "@/features/agents/AgentStatus";
+import { AgentDot } from "@/features/agents/AgentBadge";
+import { LoadError } from "@/components/common/LoadError";
 import { formatCredits } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { SETUP_TIME } from "@/config/marketing";
@@ -18,7 +20,7 @@ import { LandlineCard, LocalUsageWidget } from "@/features/local/LocalUsage";
 
 export default function DashboardPage() {
   const { user, wallet, emailVerified, isLocal } = useAuth();
-  const { data: agents, isLoading } = useAgents();
+  const { data: agents, isLoading, refetch } = useAgents();
   const first = (user?.user_metadata?.full_name as string | undefined)?.split(" ")[0];
   const hour = new Date().getHours();
   const greeting = hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
@@ -39,7 +41,9 @@ export default function DashboardPage() {
 
         {isLoading ? (
           <Skeleton className="h-48 rounded-2xl" />
-        ) : !agents?.length ? (
+        ) : !agents ? (
+          <LoadError what="your agents" onRetry={() => void refetch()} />
+        ) : !agents.length ? (
           <FirstAgentHero />
         ) : (
           <div className="grid gap-6 lg:grid-cols-[1fr_340px]">
@@ -126,7 +130,7 @@ function AgentCard({ agent }: { agent: AgentSummary }) {
   return (
     <Link to={`/app/agents/${agent.id}${setup ? "/setup" : loggedOut ? "/connect" : ""}`} className="surface group block p-5 transition-colors hover:border-brand-500/50">
       <div className="flex items-start justify-between">
-        <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-accent text-accent-foreground"><Bot className="h-5 w-5" /></div>
+        <AgentDot agent={agent} className="h-10 w-10 rounded-xl text-base" />
         <AgentStatus agent={agent} />
       </div>
       <p className="mt-4 font-semibold">{agent.name}</p>

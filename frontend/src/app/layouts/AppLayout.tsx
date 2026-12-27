@@ -16,6 +16,8 @@ import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { CreditsPill } from "@/features/credits/CreditsPill";
 import { useAuth } from "@/features/auth/AuthProvider";
 import { everHadSkill, useAgents } from "@/features/agents/useAgents";
+import { useKeepAgentInAddress } from "@/features/agents/agent-filter";
+import { AgentSelector } from "@/features/agents/AgentBadge";
 import { visibleNav, type NavItem } from "@/app/nav";
 import { initials } from "@/lib/format";
 import { useNotifications } from "@/features/notifications/NotificationsPage";
@@ -35,6 +37,7 @@ export function AppLayout() {
 function ActiveLayout() {
   const { data: agents } = useAgents();
   const location = useLocation();
+  useKeepAgentInAddress();
   const [collapsed, setCollapsed] = useState(() => localStorage.getItem(COLLAPSE_KEY) === "1");
   const [moreOpen, setMoreOpen] = useState(false);
 
@@ -101,7 +104,7 @@ function ActiveLayout() {
               <SheetTitle><Link to="/" aria-label="BuildStart home page" className="inline-flex rounded-lg p-1 outline-none focus-visible:ring-2 focus-visible:ring-brand-500"><Logo tight className="h-7" /></Link></SheetTitle>
             </SheetHeader>
             <div onClick={() => setMoreOpen(false)}>
-              <SidebarNav items={items} collapsed={false} forceLabels />
+              <SidebarNav items={items} collapsed={false} forceLabels onPicked={() => setMoreOpen(false)} />
             </div>
           </SheetContent>
         </Sheet>
@@ -110,7 +113,7 @@ function ActiveLayout() {
   );
 }
 
-function SidebarNav({ items, collapsed, forceLabels }: { items: NavItem[]; collapsed: boolean; forceLabels?: boolean }) {
+function SidebarNav({ items, collapsed, forceLabels, onPicked }: { items: NavItem[]; collapsed: boolean; forceLabels?: boolean; onPicked?: () => void }) {
   const groups: Array<{ key: NavItem["group"]; label: string }> = [
     { key: "main", label: "Workspace" },
     { key: "modules", label: "Business" },
@@ -129,6 +132,8 @@ function SidebarNav({ items, collapsed, forceLabels }: { items: NavItem[]; colla
                 {g.label}
               </p>
             )}
+            {/* On a phone a tap on a link closes the menu; opening this choice must not. */}
+            {g.key === "modules" && <div onClick={(e) => e.stopPropagation()}><AgentSelector showLabel={showLabels} label={forceLabels ? undefined : "hidden lg:block"} onPicked={onPicked} /></div>}
             {groupItems.map((item) => (
               <NavEntry key={item.to} item={item} showLabel={showLabels} forceLabel={forceLabels} />
             ))}

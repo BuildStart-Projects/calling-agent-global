@@ -27,7 +27,8 @@ begin
   select coalesce((p.limits->>'max_agents')::int, 1) into lim from public.plans p where p.id = ws.plan_id;
   select count(*) into cnt from public.agents where workspace_id = ws.id;
   if cnt >= coalesce(lim, 1) then raise exception 'agent_limit_reached' using hint = 'Upgrade your plan to add more agents.'; end if;
-  insert into public.agents (workspace_id, name) values (ws.id, coalesce(nullif(trim(p_name), ''), initcap(p_main) || ' agent')) returning id into new_id;
+  insert into public.agents (workspace_id, name, name_source)
+    values (ws.id, coalesce(nullif(trim(p_name), ''), 'New agent'), case when nullif(trim(p_name), '') is null then 'auto' else 'user' end) returning id into new_id;
   insert into public.agent_skills (agent_id, workspace_id, skill_key, role, enabled, enabled_at) values (new_id, ws.id, p_main, 'main', true, now());
   update public.channel_configs set synced_from_calling = true where agent_id = new_id and channel = 'messaging';
   return new_id;

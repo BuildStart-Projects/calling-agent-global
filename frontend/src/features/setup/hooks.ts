@@ -43,6 +43,7 @@ export function useCatalogs() {
         supabase.from("voices").select("name,display_name,descriptor,tags").eq("active", true).order("sort"),
         supabase.from("languages").select("code,label,native_label").eq("active", true).order("sort"),
       ]);
+      if (v.error ?? l.error) throw v.error ?? l.error;
       return { voices: (v.data ?? []) as Voice[], languages: (l.data ?? []) as Language[] };
     },
   });

@@ -25,7 +25,8 @@ serveHandler("playground-chat", async (req) => {
   if (body.reset) {
     await db.from("messages").delete().eq("conversation_id", convo.id);
     await db.from("conversations").update({ welcomed: false, summary: null }).eq("id", convo.id);
-    await db.from("leads").delete().eq("agent_id", agent.id).eq("is_test", true);
+    // What she saved in earlier tests, so a new test starts clean. Only test rows; real ones are never touched here.
+    for (const table of ["leads", "bookings", "orders"]) await db.from(table).delete().eq("agent_id", agent.id).eq("is_test", true).eq("contact_id", contact.id);
     return json(req, { reset: true });
   }
   if (!body.message) throw new HttpError(400, "invalid", "Type a message to test.");
@@ -44,5 +45,5 @@ serveHandler("playground-chat", async (req) => {
   await db.from("messages").insert({ conversation_id: convo.id, direction: "out", sender: "ai", text: result.reply, status: "sent", refusal: result.refused, validation_flags: result.flags, tool_events: result.events });
   await db.from("conversations").update({ welcomed: true }).eq("id", convo.id);
   await chargeUsage(db, { workspaceId: workspace.id, agentId: agent.id, agentKind: "messaging", meter: "playground_tokens", usage: result.usage, refType: "playground", refId: convo.id });
-  return json(req, { reply: result.reply, refused: result.refused, actions: result.events.map((e) => e.tool), flags: result.flags });
+  return json(req, { reply: result.reply, refused: result.refused, actions: result.events.filter((e) => (e.result as { ok?: boolean } | null)?.ok !== false).map((e) => e.tool), flags: result.flags });
 });

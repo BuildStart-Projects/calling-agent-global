@@ -89,7 +89,7 @@ export function SetupShell({ agentId, step, title, description, children, main, 
   const later = useLater(agentId), i = SETUP_STEPS.findIndex((s) => s.key === step), prev = SETUP_STEPS[i - 1];
   useEffect(() => { if (agentId) localStorage.setItem(LAST(agentId), step); }, [agentId, step]);
   return (
-    <div className={cn("flex flex-col", wide ? "h-[calc(100dvh-8rem)] sm:h-[calc(100dvh-4rem)]" : "min-h-[calc(100dvh-8rem)] sm:min-h-[calc(100dvh-4rem)]")}>
+    <div className={cn("flex flex-col", wide ? "-mb-8 h-[calc(100dvh-8rem)] sm:h-[calc(100dvh-4rem)]" : "-mb-8 min-h-[calc(100dvh-8rem)] sm:min-h-[calc(100dvh-4rem)]")}>
       <div className="flex h-14 shrink-0 items-center gap-2 border-b px-3 sm:gap-3 sm:px-6">
         <Button variant="ghost" size="icon" asChild><Link to={prev && agentId ? setupPath(agentId, prev.key) : "/app"} aria-label="Back"><ChevronLeft className="h-5 w-5" /></Link></Button>
         <p className="hidden text-sm text-muted-foreground lg:block">Step {i + 1} of {SETUP_STEPS.length}</p>

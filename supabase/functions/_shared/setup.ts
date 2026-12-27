@@ -1,6 +1,7 @@
 // What an agent still needs, grouped the way the dashboard shows it. The core part (business details, handoff) is here;
 // each skill brings its own list. Only the business part and the main skill can stop an agent from going live.
 import type { SupabaseClient } from "npm:@supabase/supabase-js@2";
+import { keepAutoName, type NamedAgent } from "./agent-names.ts";
 import { skillByKey, type SkillRow } from "./skills/registry.ts";
 import type { Requirement, SetupFacts, SkillRole } from "./skills/types.ts";
 
@@ -77,9 +78,11 @@ export async function loadSetup(db: SupabaseClient, agentId: string): Promise<Se
 /** "business name and what it does, and weekly booking hours" */
 export const missingText = (m: Missing[]) => m.map((x) => x.label).join(m.length > 2 ? "; " : " and ");
 
-/** Saves the score, and moves a draft on to "ready" once the setup chat is done and nothing required is missing. */
-export async function refreshReadiness(db: SupabaseClient, agent: { id: string; status: string }): Promise<Setup> {
-  const setup = await loadSetup(db, agent.id);
+/** Saves the score, keeps the automatic name right, and moves a draft on to "ready" once the setup chat is done and nothing required is missing. */
+export async function refreshReadiness(db: SupabaseClient, agent: NamedAgent & { status: string }): Promise<Setup> {
+  const [rows, facts] = await Promise.all([loadSkillRows(db, agent.id), loadSetupFacts(db, agent.id)]);
+  const setup = setupOf(rows, facts);
+  await keepAutoName(db, agent, facts.blueprint.business?.name, rows);
   await db.from("agent_blueprints").update({ readiness: setup.score }).eq("agent_id", agent.id);
   if (agent.status === "draft" && !setup.blocking.length) {
     const { data } = await db.from("orchestrator_sessions").select("status").eq("agent_id", agent.id).eq("mode", "onboarding").order("created_at", { ascending: false }).limit(1).maybeSingle();

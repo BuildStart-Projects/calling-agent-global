@@ -15,13 +15,16 @@ import { EmptyState } from "@/components/common/EmptyState";
 import { inSetup, skillNames, useAgents, type AgentSummary } from "@/features/agents/useAgents";
 import { useAgentControl } from "@/features/agents/useAgentControl";
 import { AgentStatus } from "@/features/agents/AgentStatus";
+import { AgentDot } from "@/features/agents/AgentBadge";
+import { LoadError } from "@/components/common/LoadError";
+import { Skeleton } from "@/components/ui/skeleton";
 import { callFunction } from "@/lib/supabase";
 import { cn } from "@/lib/utils";
 
 const WA: Record<string, string> = { connected: "WhatsApp connected", qr: "Waiting for QR scan", logged_out: "WhatsApp disconnected", not_connected: "WhatsApp not connected" };
 
 export default function AgentsPage() {
-  const { data: agents } = useAgents();
+  const { data: agents, isError, refetch } = useAgents();
   const qc = useQueryClient();
   const [confirmPause, setConfirmPause] = useState<AgentSummary | null>(null);
   const { busy: switching, control } = useAgentControl();
@@ -53,13 +56,13 @@ export default function AgentsPage() {
     <>
       <PageHeader title="Agents" description="Your AI agents and their WhatsApp numbers." actions={<Button asChild><Link to="/app/new"><Plus className="mr-1 h-4 w-4" />New agent</Link></Button>} />
       <PageBody>
-        {!agents?.length ? <EmptyState icon={Bot} title="No agents yet" action={<Button asChild><Link to="/app/new">Create an agent</Link></Button>} /> : (
+        {!agents ? (isError ? <LoadError what="your agents" onRetry={() => void refetch()} /> : <div className="grid gap-4 md:grid-cols-2"><Skeleton className="h-44 rounded-xl" /><Skeleton className="h-44 rounded-xl" /></div>) : !agents.length ? <EmptyState icon={Bot} title="No agents yet" action={<Button asChild><Link to="/app/new">Create an agent</Link></Button>} /> : (
           <div className="grid gap-4 md:grid-cols-2">
             {agents.map((a) => (
               <div key={a.id} className="surface p-5">
                 <div className="flex items-start justify-between gap-3">
                   <div className="flex items-center gap-3">
-                    <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-accent text-accent-foreground"><Bot className="h-5 w-5" /></span>
+                    <AgentDot agent={a} className="h-10 w-10 rounded-xl text-base" />
                     <div><Link to={`/app/agents/${a.id}`} className="font-semibold hover:underline">{a.name}</Link><p className="text-sm text-muted-foreground">{skillNames(a)}</p></div>
                   </div>
                   <div className="flex items-center gap-1"><AgentStatus agent={a} />

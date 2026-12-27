@@ -22,7 +22,7 @@ export function CardRow({ c, flash, onOpen, boxed }: { c: CardView; flash?: numb
     <button type="button" onClick={() => onOpen(c.open)} className={cn("group flex w-full items-start gap-3 text-left transition-colors hover:bg-muted/50", boxed ? "h-full rounded-xl border bg-card p-4 shadow-soft hover:border-brand-500/50" : "rounded-lg px-3 py-2.5", on && "animate-fill-glow", c.missing && boxed && "border-warning/50")}>
       <span className="min-w-0 flex-1">
         <span className="block text-sm font-medium">{c.title}</span>
-        <span className={cn("mt-0.5 line-clamp-2 block text-xs", c.missing ? "text-warning" : "text-muted-foreground")}>{c.summary ?? (c.missing ? "Needed before this works" : "Not set yet")}</span>
+        <span className={cn("mt-0.5 line-clamp-2 block text-xs", c.missing ? "text-warning" : "text-muted-foreground")}>{c.summary ? `${c.summary}${c.missing ? " · not complete yet" : ""}` : c.missing ? "Needed before this works" : "Not set yet"}</span>
       </span>
       <span className="mt-0.5 inline-flex shrink-0 items-center gap-1 text-xs font-medium text-brand-700 dark:text-brand-300">
         {c.summary ? <Pencil className="h-4 w-4 text-muted-foreground transition-colors group-hover:text-brand-600" aria-label="Edit" /> : <><Plus className="h-3.5 w-3.5" />Add</>}

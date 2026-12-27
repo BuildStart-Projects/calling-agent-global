@@ -26,6 +26,7 @@ export function HistorySheet({ agentId, open, onClose }: { agentId: string; open
       return (data ?? []) as Row[];
     },
   });
+  const later = data?.findIndex((r) => r.id === restore?.id) ?? 0;
   const run = async (r: Row, action: "undo" | "restore") => { setBusy(r.id); await putBack(qc, agentId, r.id, action); setBusy(null); };
   return (
     <Sheet open={open} onOpenChange={(o) => !o && onClose()}>
@@ -46,7 +47,7 @@ export function HistorySheet({ agentId, open, onClose }: { agentId: string; open
                         <p className="text-xs text-muted-foreground">{BY[r.changed_by] ?? "Changed"}{r.changes.length > 1 && <> · <button className="hover:underline" onClick={() => setShown(shown === r.id ? null : r.id)}>{shown === r.id ? "Hide" : "Show"} all {r.changes.length}</button></>}</p>
                         {shown === r.id && <ul className="mt-1.5 list-disc space-y-0.5 pl-4 text-xs text-muted-foreground">{r.changes.map((c, j) => <li key={j}>{c.text}</li>)}</ul>}
                       </div>
-                      <Button size="sm" variant="ghost" className="h-7 px-2 text-xs" disabled={busy !== null} onClick={() => void run(r, "undo")}><Undo2 className="mr-1 h-3.5 w-3.5" />{busy === r.id ? "…" : "Undo"}</Button>
+                      {r.changes.length > 0 && <Button size="sm" variant="ghost" className="h-7 px-2 text-xs" disabled={busy !== null} onClick={() => void run(r, "undo")}><Undo2 className="mr-1 h-3.5 w-3.5" />{busy === r.id ? "…" : "Undo"}</Button>}
                       {i > 0 && (
                         <DropdownMenu>
                           <DropdownMenuTrigger asChild><Button size="icon" variant="ghost" className="h-7 w-7" aria-label="More"><MoreHorizontal className="h-4 w-4" /></Button></DropdownMenuTrigger>
@@ -62,7 +63,7 @@ export function HistorySheet({ agentId, open, onClose }: { agentId: string; open
         </div>
         <AlertDialog open={Boolean(restore)} onOpenChange={(o) => !o && setRestore(null)}>
           <AlertDialogContent>
-            <AlertDialogHeader><AlertDialogTitle>Go back to before this?</AlertDialogTitle><AlertDialogDescription>This undoes “{restore?.change_summary}” and the {data ? data.findIndex((r) => r.id === restore?.id) : 0} changes made after it. Bookings, orders and leads stay. You can undo this too.</AlertDialogDescription></AlertDialogHeader>
+            <AlertDialogHeader><AlertDialogTitle>Go back to before this?</AlertDialogTitle><AlertDialogDescription>This undoes “{restore?.change_summary}”{later === 1 ? " and the change made after it" : later > 1 ? ` and the ${later} changes made after it` : ""}. Bookings, orders and leads stay. You can undo this too.</AlertDialogDescription></AlertDialogHeader>
             <AlertDialogFooter><AlertDialogCancel>Cancel</AlertDialogCancel><AlertDialogAction onClick={() => restore && void run(restore, "restore")}>Go back</AlertDialogAction></AlertDialogFooter>
           </AlertDialogContent>
         </AlertDialog>

@@ -5,19 +5,21 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { EmptyState } from "@/components/common/EmptyState";
+import { LoadError } from "@/components/common/LoadError";
 import { PageBody } from "@/components/common/PageHeader";
 import { useAgents } from "@/features/agents/useAgents";
 import { KnowledgeWorkspace } from "@/features/knowledge/KnowledgeWorkspace";
 
 export default function KnowledgePage() {
-  const { data: agents, isLoading } = useAgents();
+  const { data: agents, isError, refetch } = useAgents();
   const [params, setParams] = useSearchParams();
   const agentId = agents?.find((a) => a.id === params.get("agent"))?.id ?? agents?.[0]?.id;
   const choose = (id: string) => setParams({ agent: id }, { replace: true });
   // The address always says whose knowledge this is.
   useEffect(() => { if (agentId && agents!.length > 1 && !params.get("agent")) setParams((p) => { p.set("agent", agentId); return p; }, { replace: true }); }, [agentId, agents, params, setParams]);
 
-  if (isLoading) return <PageBody className="pt-8"><Skeleton className="h-96 rounded-2xl" /></PageBody>;
+  if (!agents && isError) return <PageBody className="pt-8"><LoadError what="your agents" onRetry={() => void refetch()} /></PageBody>;
+  if (!agents) return <PageBody className="pt-8"><Skeleton className="h-96 rounded-2xl" /></PageBody>;
   if (!agents?.length || !agentId) {
     return (
       <PageBody className="pt-8">
@@ -26,7 +28,7 @@ export default function KnowledgePage() {
     );
   }
   return (
-    <div className="flex h-[calc(100dvh-8rem)] flex-col sm:h-[calc(100dvh-4rem)]">
+    <div className="-mb-8 flex h-[calc(100dvh-8rem)] flex-col sm:h-[calc(100dvh-4rem)]">
       <div className="flex h-14 shrink-0 items-center gap-3 border-b px-4 sm:px-6">
         <BookOpen className="h-5 w-5 text-brand-600 dark:text-brand-300" />
         <h1 className="text-base font-semibold">What she knows</h1>

@@ -14,6 +14,7 @@ import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, Command
 import { callFunction } from "@/lib/supabase";
 import { cn } from "@/lib/utils";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
+import { LoadError } from "@/components/common/LoadError";
 import { SetupShell, setupPath } from "@/features/setup/SetupShell";
 import { useCatalogs, useChannelConfigs, type ChannelConfig } from "@/features/setup/hooks";
 import { useChanges, type ChangeInput } from "@/features/knowledge/useChanges";
@@ -39,8 +40,7 @@ function words(text: string, locale: string) {
 /** Her voice and language: step 3 of setup, and the Voice tab of the agent page. */
 export function VoiceEditor({ agentId: id, inSetup }: { agentId: string; inSetup: boolean }) {
   const navigate = useNavigate();
-  const { data: catalogs } = useCatalogs();
-  const { data: cfg } = useChannelConfigs(id);
+  const lists = useCatalogs(), configs = useChannelConfigs(id), catalogs = lists.data, cfg = configs.data;
   const { data: k } = useAgentKnowledge(id);
   const { isLocal } = useAuth();
   const { save } = useChanges(id);
@@ -184,6 +184,7 @@ export function VoiceEditor({ agentId: id, inSetup }: { agentId: string; inSetup
       </div>
     );
 
+  if ((configs.isError && !cfg) || (lists.isError && !catalogs)) return frame(<LoadError what="the voices" onRetry={() => { void configs.refetch(); void lists.refetch(); }} />);
   if (!calling || !catalogs) return frame(<Skeleton className="h-96 rounded-2xl" />);
 
   return frame(

@@ -4,6 +4,7 @@ import { LayoutPanelLeft } from "lucide-react";
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable";
 import { Drawer, DrawerContent, DrawerTitle } from "@/components/ui/drawer";
 import { useIsMobile } from "@/hooks/use-mobile";
+import { LoadError } from "@/components/common/LoadError";
 import { useAuth } from "@/features/auth/AuthProvider";
 import { useAgentSetup } from "@/features/agents/useAgentSetup";
 import { useAgentKnowledge } from "@/features/knowledge/useAgentKnowledge";
@@ -18,23 +19,26 @@ type Props = {
   agentId: string; mode: OrchestratorMode; placeholder?: string; starterChips?: string[]; renderDone?: (info: DoneInfo) => ReactNode;
   /** The form that is open; kept by the page so a link can open one. */
   open: OpenCard | null; onOpen: (o: OpenCard | null) => void;
+  /** Ask for a file first; called when that is done or closed. */
+  askFile?: () => void;
 };
 
-export function OrchestratorWorkspace({ agentId, mode, placeholder, starterChips, renderDone, open, onOpen }: Props) {
+export function OrchestratorWorkspace({ agentId, mode, placeholder, starterChips, renderDone, open, onOpen, askFile }: Props) {
   const { workspace } = useAuth();
   const isMobile = useIsMobile();
   const chat = useOrchestrator(agentId, mode);
-  const { data: k } = useAgentKnowledge(agentId);
-  const { data: s } = useAgentSetup(agentId);
+  const know = useAgentKnowledge(agentId), setup = useAgentSetup(agentId), k = know.data, s = setup.data;
   const uploads = useDocumentUpload(agentId, workspace?.id);
   const [drawer, setDrawer] = useState(false), [seen, setSeen] = useState(0);
   const changed = Object.keys(chat.patchedPaths).length;
 
   const talk = (
-    <OrchestratorChat agentId={agentId} chat={chat} uploads={uploads} placeholder={placeholder} starterChips={starterChips} guided={mode === "onboarding"}
+    <OrchestratorChat agentId={agentId} chat={chat} uploads={uploads} placeholder={placeholder} starterChips={starterChips} guided={mode === "onboarding"} askFile={askFile}
       cardsHint={isMobile ? ' under "What she knows"' : undefined} doneCard={chat.done && renderDone ? renderDone(chat.done) : null} />
   );
-  const panel = <KnowledgePanel k={k} patched={chat.patchedPaths} onOpen={onOpen} />;
+  const panel = (know.isError && !k) || (setup.isError && !s)
+    ? <LoadError what="what she knows" className="m-5" onRetry={() => { void know.refetch(); void setup.refetch(); }} />
+    : <KnowledgePanel k={k} patched={chat.patchedPaths} onOpen={onOpen} />;
   const sheet = <CardSheet k={k} skills={s?.skills ?? []} open={open} onClose={() => onOpen(null)} />;
 
   if (isMobile) {

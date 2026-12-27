@@ -47,7 +47,7 @@ export function SkillsTab({ agent, data, k, canChange, onCard, onAdd }: { agent:
             {skill?.state === "setting_up" && canChange && <Button size="sm" onClick={() => onAdd(skill.key)}>{skill.missing.length ? "Finish setup" : "Turn on"}</Button>}
             {skill ? <Button size="sm" variant="outline" onClick={() => setAsk(skill.key)}><Sparkles className="mr-1.5 h-3.5 w-3.5" />Ask AI about {skill.name}</Button>
               : <Button size="sm" variant="outline" asChild><Link to={`/app/agents/${agent.id}/knowledge`}><Sparkles className="mr-1.5 h-3.5 w-3.5" />Ask AI</Link></Button>}
-            {meta && <Link to={meta.results.to} className="px-1 text-sm font-medium text-brand-700 hover:underline dark:text-brand-300">{meta.results.label} →</Link>}
+            {meta && <Link to={`${meta.results.to}?agent=${agent.id}`} className="px-1 text-sm font-medium text-brand-700 hover:underline dark:text-brand-300">{meta.results.label} →</Link>}
             {skill?.role === "helper" && canChange && (
               <DropdownMenu>
                 <DropdownMenuTrigger asChild><Button size="icon" variant="ghost" className="h-8 w-8" aria-label={`More for ${skill.name}`}><MoreHorizontal className="h-4 w-4" /></Button></DropdownMenuTrigger>

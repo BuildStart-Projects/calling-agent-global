@@ -6,7 +6,10 @@ import { skillMeta } from "@/features/skills/meta";
 export type AgentSkillRow = { skill_key: string; role: "main" | "helper"; enabled: boolean; enabled_at: string | null };
 export type AgentSummary = {
   id: string;
+  /** Only the owner sees it. */
   name: string;
+  /** A place in the list of colours (AgentBadge.tsx). */
+  color: number;
   skills: AgentSkillRow[];
   status: "draft" | "ready" | "live" | "paused";
   wa_status: "not_connected" | "qr" | "connected" | "logged_out";
@@ -37,7 +40,7 @@ export function useAgents() {
     queryFn: async () => {
       const { data, error } = await supabase
         .from("agents")
-        .select("id,name,status,pause_reason,wa_status,wa_phone,created_at,skills:agent_skills(skill_key,role,enabled,enabled_at)")
+        .select("id,name,color,status,pause_reason,wa_status,wa_phone,created_at,skills:agent_skills(skill_key,role,enabled,enabled_at)")
         .eq("workspace_id", workspace!.id)
         .order("created_at", { ascending: true });
       if (error) throw error;

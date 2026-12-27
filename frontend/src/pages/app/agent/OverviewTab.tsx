@@ -83,7 +83,7 @@ function GroupCard({ g, agentId, onCard, onAdd }: { g: SetupGroup; agentId: stri
       {g.role && (
         <div className="mt-3 flex items-center gap-2 border-t pt-3">
           {g.state === "setting_up" && onAdd ? <Button size="sm" onClick={() => onAdd(g.key)}>{missing ? "Finish setup" : `Turn on ${g.name}`}</Button> : <Button size="sm" variant="outline" asChild><Link to={`/app/agents/${agentId}/skills?sel=${g.key}`}>Open</Link></Button>}
-          <Link to={skillMeta(g.key).results.to} className="ml-auto text-sm font-medium text-brand-700 hover:underline dark:text-brand-300">{skillMeta(g.key).results.label} →</Link>
+          <Link to={`${skillMeta(g.key).results.to}?agent=${agentId}`} className="ml-auto text-sm font-medium text-brand-700 hover:underline dark:text-brand-300">{skillMeta(g.key).results.label} →</Link>
         </div>
       )}
     </section>
