@@ -9,7 +9,7 @@ function setup(owner: string) {
     channel_configs: [{ agent_id: "a", channel: "calling", greeting: "Hi, our offer ends on 31 December", callback_greeting: null }],
     catalog_items: [{ agent_id: "a", price_minor: 799900 }], agent_blueprints: [{ agent_id: "a", data: { notes: "Open 24/7" }, field_meta: {}, version: 1 }],
   } as Record<string, any[]>;
-  const ctx: ToolContext = { db: fakeDb(t), agentId: "a", workspace: { currency: "LKR", timezone: "UTC" }, provenance: new Provenance(owner), source: "ai", emit: (e) => events.push(e), changes: [], locked: [], suggestions: [] };
+  const ctx: ToolContext = { db: fakeDb(t), agentId: "a", workspace: { currency: "LKR", timezone: "UTC" }, provenance: new Provenance(owner), files: new Map(), emit: (e) => events.push(e), changes: [], locked: [], suggestions: [] };
   return { ctx, events, greeting: () => t.channel_configs![0].greeting };
 }
 

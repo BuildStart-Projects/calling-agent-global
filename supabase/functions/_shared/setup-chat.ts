@@ -6,11 +6,12 @@ import { aiGenerate, addUsage, parseJsonObject, type ChatMessage, type Usage } f
 import { template, render } from "./templating.ts";
 import { compactBlueprint, type KnowledgeSnapshot } from "./blueprint.ts";
 import { ORCHESTRATOR_TOOLS, TALK_TOOLS, actionSpecText, runOrchestratorTool, setupActions, type Suggestion, type ToolContext, type ToolEvent } from "./orchestrator-tools.ts";
-import { applyChanges, recordChanges, type Change, type ChangeInput, type LockedChange } from "./agent-changes.ts";
+import { applyChanges, recordChanges, weekText, type Change, type ChangeInput, type LockedChange } from "./agent-changes.ts";
 import { applyNow, type Live } from "./apply-now.ts";
 import { loadSetup, loadSkillRows, refreshReadiness, stateOf, type Setup } from "./setup.ts";
 import { skillByKey, type SkillRow } from "./skills/registry.ts";
-import { Provenance } from "./provenance.ts";
+import { numbersIn, Provenance } from "./provenance.ts";
+import { isDigest } from "./file-reading.ts";
 import { chargeUsage } from "./credits.ts";
 import { FIXED } from "./fixed-messages.ts";
 import { PROTOCOL, type Envelope } from "./orchestrator-protocol.ts";
@@ -59,11 +60,19 @@ export async function openSession(db: SupabaseClient, agent: Row, o: { sessionId
 export type TurnArgs = {
   send: (event: string, data: unknown) => void;
   db: SupabaseClient; agent: Row; workspace: Row; session: Row;
-  message: string | null; attachmentIds: string[]; confirm: boolean | null;
+  message: string | null; attachmentIds: string[]; /** Names of files the page couldn't read. */ failedFiles?: string[]; confirm: boolean | null;
   model: string; free: boolean; requestId: string;
 };
 
 const linesOf = (l: Array<Change | LockedChange | Suggestion>): Line[] => l.map((c) => ({ label: c.label, text: c.text }));
+/** "I've added them" — in English, Sinhala, Tamil, Spanish, Portuguese, French or German. */
+const CLAIM = /\b(saved?|added|updated|changed|removed|set up|guardad|añadid|agregad|salv|adicion|atualiz|enregistr|ajouté|gespeichert|hinzugefügt)|එකතු|සේව්|සුරැක|සුරකි|යාවත්කාලීන|දැම්ම|சேர்த்த|சேமி/i;
+/** The owner gave numbers she doesn't know yet, or the reply says something was saved, but no action was sent. */
+export function forgotToSave(reply: string, message: string, known: string, sent: number): boolean {
+  if (sent) return false;
+  const have = numbersIn(known), fresh = [...message.matchAll(/\d[\d,.]*/g)].flatMap((m) => [...numbersIn(m[0])]).filter((n) => Number(n) >= 10 && !have.has(n));
+  return CLAIM.test(reply) || new Set(fresh).size >= 2;
+}
 const unique = <T extends { text: string }>(l: T[]) => l.filter((x, i) => l.findIndex((y) => y.text === x.text) === i);
 
 export async function runTurn(a: TurnArgs) {
@@ -78,7 +87,7 @@ export async function runTurn(a: TurnArgs) {
   let latest = await past(8);
   const retry = !a.message?.trim() && !a.attachmentIds.length && a.confirm === null && latest[0]?.role === "user";
   const docIds = retry ? ((latest[0]!.attachments ?? []) as Row[]).map((d) => d.id) : a.attachmentIds;
-  const docs = docIds.length ? ((await db.from("documents").select("id,filename,digest_summary,status").eq("agent_id", agent.id).in("id", docIds)).data ?? []) as Row[] : [];
+  const docs = docIds.length ? ((await db.from("documents").select("id,filename,digest_summary,digest,status").eq("agent_id", agent.id).in("id", docIds)).data ?? []) as Row[] : [];
   const readable = docs.filter((d) => d.status === "ready" && d.digest_summary);
   const content = a.message?.trim() || (a.confirm === null ? "" : a.confirm ? "Yes, change it" : "No, keep it");
   if (!retry && (content || readable.length)) {
@@ -108,9 +117,16 @@ export async function runTurn(a: TurnArgs) {
   const answered = a.confirm !== null && Boolean(pending);
   if (answered) await answerPending(a.confirm!);
 
+  // Files by the number the assistant uses: those of this message first, then the ones from before.
+  const { data: ready } = await db.from("documents").select("id,filename,digest,digest_summary,raw_text").eq("agent_id", agent.id).eq("status", "ready").order("created_at", { ascending: false }).limit(12);
+  const readyDocs = (ready ?? []) as Row[], earlier = readyDocs.filter((d) => isDigest(d.digest) && !docIds.includes(d.id)).slice(0, 3);
+  const files: ToolContext["files"] = new Map([...readable.filter((d) => isDigest(d.digest)), ...earlier].map((d, i) => [i + 1, { filename: d.filename, digest: d.digest }]));
+  const numberOf = (d: Row) => [...files].find(([, f]) => f.digest === d.digest)?.[0];
+
   let asking: number = session.questions_asked, completed = session.status === "completed", refused = false, reply = "";
   let question: { text: string; suggestions: string[]; why: string | null; index: number | null } | null = null;
   let finish: NonNullable<Envelope["finish"]> | null = null;
+  const tried: string[] = [];
   let usage: Usage = { input_tokens: 0, output_tokens: 0, estimated: false }, aiDown = false;
 
   // Outside of setup a button needs no answer from the AI.
@@ -118,35 +134,40 @@ export async function runTurn(a: TurnArgs) {
     reply = !answered ? "That was already settled." : a.confirm ? "Done." : "Kept as it was.";
   } else {
     const ordered = [...latest].reverse();
-    const { data: readyDocs } = await db.from("documents").select("digest_summary,raw_text").eq("agent_id", agent.id).eq("status", "ready");
     const { data: allUserMsgs } = await db.from("orchestrator_messages").select("content").eq("session_id", session.id).eq("role", "user");
     // Numbers she saves must be in the owner's words or files.
-    const provenance = new Provenance([...(allUserMsgs ?? []).map((m) => m.content), ...(readyDocs ?? []).map((d) => `${d.digest_summary ?? ""}\n${(d.raw_text ?? "").slice(0, 20000)}`)].join("\n"));
-    const notes = readable.map((d) => `[DOCUMENT ${d.filename}]\n${d.digest_summary}`);
+    const provenance = new Provenance([...(allUserMsgs ?? []).map((m) => m.content), ...readyDocs.map((d) => `${d.digest ? JSON.stringify(d.digest) : d.digest_summary ?? ""}\n${(d.raw_text ?? "").slice(0, 60000)}`)].join("\n"));
+    const notes = [
+      ...readable.map((d) => (numberOf(d) ? `[FILE ${numberOf(d)}: ${d.filename}] (already read for you, not saved yet: save_from_file)\n${d.digest_summary}` : `[FILE TEXT: ${d.filename}] (not saved yet: save it with your normal actions)\n${d.digest_summary}`)),
+      ...(a.failedFiles?.length ? [`(They also tried to attach ${a.failedFiles.join(", ")}, but it could not be read. You have not seen it: say so, and ask for a clearer photo or for the details as text.)`] : []),
+      ...(earlier.length ? [`(Files from before, only if they ask about them: ${earlier.map((d) => `file ${numberOf(d)} = ${d.filename}, ${d.digest.items.length} items`).join("; ")})`] : []),
+    ];
     const convo: ChatMessage[] = [];
     ordered.forEach((m, i) => {
       const last = i === ordered.length - 1;
-      if (m.role === "user") convo.push({ role: "user", content: (m.content || "(uploaded files)") + (last && notes.length ? `\n\n${notes.join("\n\n")}` : "") + (last && answered ? `\n(${a.confirm ? "Already saved by the system" : "Nothing was changed"}: ${pending!.lines.map((l) => l.text).join("; ")}. Continue.)` : "") });
+      if (m.role === "user") convo.push({ role: "user", content: (last ? m.content || "(uploaded files)" : `${String(m.content ?? "").slice(0, 1200)}${m.attachments?.length ? ` (attached ${m.attachments.map((x: Row) => x.filename).join(", ")})` : ""}`) + (last && notes.length ? `\n\n${notes.join("\n\n")}` : "") + (last && answered ? `\n(${a.confirm ? "Already saved by the system" : "Nothing was changed"}: ${pending!.lines.map((l) => l.text).join("; ")}. Continue.)` : "") });
       else if (m.role === "assistant" && m.content) convo.push({ role: "assistant", content: m.content });
     });
     if (!convo.length) convo.push({ role: "user", content: "(The owner just opened the chat. Start the conversation.)" });
 
-    const ctx: ToolContext = { db, agentId: agent.id, workspace: { currency: workspace.currency, timezone: workspace.timezone }, provenance, source: notes.length ? "document" : "ai", emit, changes, locked, suggestions };
+    const ctx: ToolContext = { db, agentId: agent.id, workspace: { currency: workspace.currency, timezone: workspace.timezone }, provenance, files, helper: skillMode ? session.skill_key : null, emit, changes, locked, suggestions };
+    const said = ordered.at(-1)?.role === "user" ? String(ordered.at(-1)!.content ?? "") : "";
     try {
-      for (let round = 0; round < 2; round++) {
+      // The second round corrects what couldn't be saved; the third only says how it ended.
+      for (let round = 0, problems = false; round < (problems ? 3 : 2); round++) {
         const [snapshot, setup] = await Promise.all([loadSnapshot(db, agent), loadSetup(db, agent.id)]);
         // Prices default to the business's chosen currency (set by the owner or stated in chat), else the workspace's.
         ctx.workspace.currency = snapshot.blueprint.business?.currency ?? workspace.currency;
         const remaining = Math.max(0, session.max_questions - asking);
         const mayAsk = !guided || (!completed && remaining > 0), mayFinish = guided && !completed;
         const about = rows.filter((r) => (skillMode ? r.skill_key === session.skill_key : stateOf(r) !== "off")).sort((x, y) => Number(y.role === "main") - Number(x.role === "main"));
-        const actions = setupActions(about.map((r) => r.skill_key), skillMode);
+        const actions = setupActions(about.map((r) => r.skill_key), skillMode).filter((n) => n !== "save_from_file" || files.size);
         const open = pending && !answered && !pending.answer ? pending.lines.map((l) => l.text) : [];
         const system = await buildSystemPrompt(db, { agent, workspace, session, snapshot, setup, about, actions, asking, remaining, completed, settingUp }) + "\n" + PROTOCOL(actionSpecText(actions), mayAsk, mayFinish, open);
 
         let env: Envelope | null = null;
         for (let attempt = 0; attempt < 2 && !env; attempt++) {
-          const res = await aiGenerate({ model: a.model, messages: [{ role: "system", content: system }, ...convo], maxTokens: 1500, temperature: 0.3 });
+          const res = await aiGenerate({ model: a.model, messages: [{ role: "system", content: system }, ...convo], maxTokens: 6000, temperature: 0.3, timeoutMs: 50_000 });
           usage = addUsage(usage, res.usage);
           env = parseJsonObject<Envelope>(res.text);
           if (!env) convo.push({ role: "assistant", content: res.text.slice(0, 2000) }, { role: "user", content: "That was not valid JSON. Reply again with ONLY the JSON object in the required format." });
@@ -156,15 +177,25 @@ export async function runTurn(a: TurnArgs) {
         if (open.length && typeof env.confirm_locked === "boolean") await answerPending(env.confirm_locked);
 
         const results: Array<{ tool: string; result: Row }> = [];
-        for (const act of (env.actions ?? []).slice(0, 8)) {
-          if (!act?.tool || !Object.hasOwn(ORCHESTRATOR_TOOLS, act.tool) || TALK_TOOLS.includes(act.tool) || !actions.includes(act.tool)) continue;
-          results.push({ tool: act.tool, result: await runOrchestratorTool(act.tool, act.args ?? {}, ctx) });
+        const sent = (Array.isArray(env.actions) ? env.actions : []).slice(0, round === 2 ? 0 : 12);
+        for (const act of sent) {
+          if (!act?.tool || !Object.hasOwn(ORCHESTRATOR_TOOLS, act.tool) || TALK_TOOLS.includes(act.tool) || !actions.includes(act.tool)) { if (act?.tool && !TALK_TOOLS.includes(act.tool)) results.push({ tool: String(act.tool), result: { ok: false, error: "There is no such action here." } }); continue; }
+          // Some replies put the fields beside "tool" instead of in "args".
+          const { tool, args, ...flat } = act as Row;
+          results.push({ tool, result: await runOrchestratorTool(tool, args && typeof args === "object" ? args : flat, ctx) });
         }
-        const problems = results.some(({ result }) => result.ok === false || result.rejected_not_from_owner?.length);
-        if (problems && round === 0) {
+        tried.push(...results.map((r) => `${r.tool}:${r.result.ok === false ? "no" : "ok"}`));
+        problems = results.some(({ result }) => result.ok === false || result.rejected_not_from_owner?.length);
+        if (!problems && round === 0 && !changes.length && !locked.length && !suggestions.length && (forgotToSave(String(env.reply ?? ""), said, compactBlueprint(snapshot), sent.length) || (!sent.length && readable.some(numberOf)))) {
+          tried.push("reminded");
+          convo.push({ role: "assistant", content: JSON.stringify(env) },
+            { role: "user", content: "(System: no action was sent, so nothing is saved. If the owner's last message holds facts to save, reply again with the JSON object including the actions for all of them. If there is nothing to save, reply again without saying that something was saved.)" });
+          continue;
+        }
+        if (problems && round < 2) {
           // Let it correct its reply (e.g. a value wasn't in the owner's words) before anything is shown.
           convo.push({ role: "assistant", content: JSON.stringify(env) },
-            { role: "user", content: `ACTION RESULTS: ${JSON.stringify(results)}\nSome values were not saved. Do not claim they were saved. If something important is missing, ask for it (if allowed). Reply again with the JSON object; only include actions that still need to run.` });
+            { role: "user", content: `ACTION RESULTS: ${JSON.stringify(results)}\nSome values were not saved. Do not claim they were saved. If something important is missing, ask for it (if allowed). Reply again with the JSON object; ${round === 0 ? "only include actions that still need to run." : "send no actions, only tell the owner what is and what isn't saved."}` });
           continue;
         }
         reply = String(env.reply ?? "").trim();
@@ -204,7 +235,7 @@ export async function runTurn(a: TurnArgs) {
   }
   await record();
   if (suggestions.length) {
-    const e: ChatEvent = { type: "suggestions", source: readable.map((d) => d.filename).join(", "), items: unique(suggestions) };
+    const e: ChatEvent = { type: "suggestions", source: (readable.length ? readable : earlier).map((d) => d.filename).join(", "), items: unique(suggestions) };
     events.push(e); send("suggestions", e);
   }
   if (locked.length) {
@@ -244,23 +275,29 @@ export async function runTurn(a: TurnArgs) {
     send("live", { change_id: saved.change_id, live: saved.live });
     if (messageId && saved.live !== "saved") await db.from("orchestrator_messages").update({ events }).eq("id", messageId);
   }
-  log("orchestrator-chat", a.requestId, { agent: agent.id, mode: session.mode, skill: session.skill_key ?? null, asked: asking, saved: changes.length, refused, aiDown, in: usage.input_tokens, out: usage.output_tokens });
+  log("orchestrator-chat", a.requestId, { agent: agent.id, mode: session.mode, skill: session.skill_key ?? null, asked: asking, saved: changes.length, tried: tried.join(","), files: readable.length, failed: a.failedFiles?.length ?? 0, refused, aiDown, in: usage.input_tokens, out: usage.output_tokens });
 }
 
 async function loadSnapshot(db: SupabaseClient, agent: Row): Promise<KnowledgeSnapshot> {
-  const [bp, cat, faqs, rules, ag, cc] = await Promise.all([
+  const [bp, cat, faqs, rules, ag, cc, off, booking] = await Promise.all([
     db.from("agent_blueprints").select("data,field_meta").eq("agent_id", agent.id).single(),
     db.from("catalog_items").select("ref,kind,name,price_minor,price_from,currency,duration_minutes,description,locked").eq("agent_id", agent.id).order("sort").order("created_at"),
     db.from("faqs").select("question,answer,locked").eq("agent_id", agent.id).order("sort").order("created_at"),
-    db.from("availability_rules").select("weekday,source").eq("agent_id", agent.id),
+    db.from("availability_rules").select("weekday,start_time,end_time,source").eq("agent_id", agent.id),
     db.from("agents").select("handoff_phone_e164").eq("id", agent.id).single(),
-    db.from("channel_configs").select("greeting,callback_greeting").eq("agent_id", agent.id).eq("channel", "calling").maybeSingle(),
+    db.from("channel_configs").select("channel,greeting,callback_greeting,missed_call_message,off_topic_reply,welcome_message,emoji_level").eq("agent_id", agent.id),
+    db.from("availability_exceptions").select("date,closed,start_time,end_time").eq("agent_id", agent.id).gte("date", new Date(Date.now() - 86_400_000).toISOString().slice(0, 10)).order("date").limit(20),
+    db.from("booking_settings").select("slot_interval_minutes,buffer_minutes,capacity,min_notice_minutes,max_days_ahead,auto_confirm").eq("agent_id", agent.id).maybeSingle(),
   ]);
+  const calling = (cc.data ?? []).find((c: Row) => c.channel === "calling") as Row | undefined, messaging = (cc.data ?? []).find((c: Row) => c.channel === "messaging") as Row | undefined;
   const meta = (bp.data?.field_meta ?? {}) as Record<string, { locked?: boolean }>;
   return {
     blueprint: bp.data?.data ?? {}, catalog: (cat.data ?? []) as KnowledgeSnapshot["catalog"], faqs: (faqs.data ?? []) as KnowledgeSnapshot["faqs"],
-    availabilityDays: new Set((rules.data ?? []).map((r) => r.weekday)).size,
-    handoffPhone: ag.data?.handoff_phone_e164 ?? null, callingGreeting: cc.data?.greeting ?? null, callbackGreeting: cc.data?.callback_greeting ?? null,
+    bookingHours: weekText((d) => ((rules.data ?? []) as Row[]).filter((r) => r.weekday === d).map((r) => `${String(r.start_time).slice(0, 5)}–${String(r.end_time).slice(0, 5)}`)),
+    daysOff: ((off.data ?? []) as Row[]).map((x) => (x.closed ? x.date : `${x.date} open ${String(x.start_time).slice(0, 5)}–${String(x.end_time).slice(0, 5)}`)),
+    bookingRules: booking.data ?? null,
+    messages: { welcome: messaging?.welcome_message ?? null, missed_call: calling?.missed_call_message ?? null, off_topic: calling?.off_topic_reply ?? null, emojis: messaging?.emoji_level ?? null },
+    handoffPhone: ag.data?.handoff_phone_e164 ?? null, callingGreeting: calling?.greeting ?? null, callbackGreeting: calling?.callback_greeting ?? null,
     lockedFields: [...Object.entries(meta).filter(([, m]) => m?.locked).map(([k]) => k), ...((rules.data ?? []).some((r) => r.source === "user") ? ["booking hours"] : [])],
   };
 }

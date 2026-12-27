@@ -17,6 +17,8 @@ const Body = z.object({
   /** Null: start the conversation, or try the last message again. */
   message: z.string().max(8000).nullable().optional(),
   attachment_ids: z.array(z.string().uuid()).max(5).optional(),
+  /** Files the page couldn't read, so she doesn't talk as if she had seen them. */
+  failed_files: z.array(z.string().max(200)).max(5).optional(),
   /** The buttons under "You set this yourself": replace it or keep it. */
   confirm_change: z.boolean().optional(),
 });
@@ -48,7 +50,7 @@ serveHandler("orchestrator-chat", async (req, { requestId }) => {
       const send = (event: string, data: unknown) => { try { controller.enqueue(enc.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`)); } catch { /* page closed */ } };
       try {
         await runTurn({
-          send, db, agent, workspace, session, message: body.message ?? null, attachmentIds: body.attachment_ids ?? [], confirm: body.confirm_change ?? null,
+          send, db, agent, workspace, session, message: body.message ?? null, attachmentIds: body.attachment_ids ?? [], failedFiles: body.failed_files ?? [], confirm: body.confirm_change ?? null,
           model: (settings.models?.orchestrator as string) ?? MODELS.orchestrator, free, requestId,
         });
       } catch (err) {

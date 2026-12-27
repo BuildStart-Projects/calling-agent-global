@@ -9,11 +9,16 @@ import { HttpError } from "./http.ts";
 
 export type Usage = { input_tokens: number; output_tokens: number; estimated: boolean };
 export type ChatMessage = { role: "system" | "user" | "assistant"; content: string };
+/** A user message with pictures: https://openrouter.ai/docs (image_url with a data: address; JPEG, PNG or WebP). */
+export type PictureMessage = { role: "user"; content: Array<{ type: "text"; text: string } | { type: "image_url"; image_url: { url: string } }> };
+type AnyMessage = ChatMessage | PictureMessage;
 
 export const MODELS = {
   orchestrator: "google/gemini-3-flash-preview",
   messaging: "google/gemini-3-flash-preview",
   extractor: "google/gemini-2.5-flash-lite",
+  // Photos and scanned pages. A wrong price costs the owner more than the better model does (well under 1 cent a photo).
+  vision: "google/gemini-3-flash-preview",
   summarizer: "google/gemini-3-flash-preview",
   light: "google/gemini-2.5-flash-lite",
   // Short fixed lines the agent speaks word for word (greetings): quality matters more than cost here.
@@ -29,7 +34,7 @@ const PROVIDER_ORDER: Record<string, string[]> = {
   "google/gemini-2.5-flash-lite": ["google-ai-studio"],
 };
 
-type GenerateParams = { model: string; messages: ChatMessage[]; maxTokens?: number; temperature?: number; timeoutMs?: number };
+type GenerateParams = { model: string; messages: AnyMessage[]; maxTokens?: number; temperature?: number; timeoutMs?: number };
 
 /** The OpenRouter request body. Exported for tests. */
 export function openRouterBody(p: GenerateParams): Record<string, unknown> {
@@ -43,7 +48,7 @@ export function openRouterBody(p: GenerateParams): Record<string, unknown> {
 
 /** Reads an OpenRouter chat reply. Returns null when it holds no usable answer (an error inside a 200). Exported for tests. */
 // deno-lint-ignore no-explicit-any
-export function parseOpenRouterReply(j: any, messages: ChatMessage[]): { text: string; usage: Usage; finishReason: string } | null {
+export function parseOpenRouterReply(j: any, messages: AnyMessage[]): { text: string; usage: Usage; finishReason: string } | null {
   const choice = j?.choices?.[0];
   if (!choice || j?.error || choice.error || choice.finish_reason === "error") return null;
   const content = choice.message?.content;
@@ -53,7 +58,7 @@ export function parseOpenRouterReply(j: any, messages: ChatMessage[]): { text: s
     : Array.isArray(content) ? content.map((c: any) => (typeof c?.text === "string" ? c.text : "")).join("") : "";
   const usage: Usage = j.usage
     ? { input_tokens: j.usage.prompt_tokens ?? 0, output_tokens: j.usage.completion_tokens ?? 0, estimated: false }
-    : { input_tokens: estimateTokens(messages.map((m) => m.content).join("\n")), output_tokens: estimateTokens(text), estimated: true };
+    : { input_tokens: estimateTokens(messages.map((m) => (typeof m.content === "string" ? m.content : m.content.map((c) => (c.type === "text" ? c.text : "x".repeat(4400))).join("\n"))).join("\n")), output_tokens: estimateTokens(text), estimated: true };
   return { text, usage, finishReason: String(choice.finish_reason ?? "") };
 }
 

@@ -18,7 +18,7 @@ export type ChatMessage = {
 };
 export type Readiness = { score: number; setup: Setup | null; questions_asked: number; max_questions: number; completed: boolean };
 type Reply = { text: string; question: { text: string; suggestions: string[]; index: number | null } | null; refused: boolean; events: ChatEvent[] };
-type Outgoing = { message: string | null; attachments: Array<{ id: string; filename: string }>; confirm?: boolean };
+type Outgoing = { message: string | null; attachments: Array<{ id: string; filename: string }>; failed?: string[]; confirm?: boolean };
 
 const EMPTY: Reply = { text: "", question: null, refused: false, events: [] };
 const RETRY_EVERY = 30_000, RETRIES = 10;
@@ -124,7 +124,7 @@ export function useOrchestrator(agentId: string, mode: OrchestratorMode, o: { sk
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${session?.access_token ?? ""}`, apikey: import.meta.env.VITE_SUPABASE_ANON_KEY },
         body: JSON.stringify({
           agent_id: agentId, session_id: sessionId.current ?? undefined, mode, ...(skillKey ? { skill_key: skillKey } : {}), message: out.message,
-          attachment_ids: out.attachments.map((a) => a.id), ...(out.confirm === undefined ? {} : { confirm_change: out.confirm }),
+          attachment_ids: out.attachments.map((a) => a.id), ...(out.failed?.length ? { failed_files: out.failed.slice(0, 5) } : {}), ...(out.confirm === undefined ? {} : { confirm_change: out.confirm }),
         }),
       });
       if (!res.ok || !res.body) throw new Error((await res.json().catch(() => null))?.error?.message ?? "Couldn't reach the assistant. Please try again.");
@@ -163,10 +163,10 @@ export function useOrchestrator(agentId: string, mode: OrchestratorMode, o: { sk
     else setAiDown("gave_up");
   }, [agentId, mode, skillKey, qc, refresh, findSession, patchEvent]);
 
-  const send = useCallback((message: string | null, attachments: Outgoing["attachments"] = []) => {
+  const send = useCallback((message: string | null, attachments: Outgoing["attachments"] = [], failed: string[] = []) => {
     if (busy.current) return;
     if (message || attachments.length) setMessages((l) => [...l, { id: `u-${Date.now()}`, role: "user", content: message ?? "", attachments, events: [] }]);
-    void run({ message, attachments });
+    void run({ message, attachments, failed });
   }, [run]);
   /** The buttons under "You set this yourself". */
   const answerLocked = useCallback((yes: boolean) => {

@@ -12,7 +12,7 @@ export type CardId = "business" | "hours" | "faqs" | "policies" | "payments" | "
 /** Which form to open. `add`: straight to a new item, question or day. */
 export type OpenCard = { card: CardId; skill?: string | null; part?: PlaybookPart; add?: boolean };
 
-export type CardView = { id: string; open: OpenCard; title: string; summary: string | null; required: boolean; missing: boolean };
+export type CardView = { id: string; open: OpenCard; title: string; summary: string | null; /** Products and questions one by one, with their price or answer. */ rows?: CardRows | null; required: boolean; missing: boolean };
 export type CardGroup = { key: string; title: string; skill: string | null; cards: CardView[]; missing: number; optional: boolean; settingUp: boolean };
 
 const ITEMS_TITLE: Record<string, string> = { booking: "Services people can book", order: "Products people can order" };
@@ -36,6 +36,15 @@ export function hoursText(of: (day: number) => Array<[string, string]>): string 
   }
   return names(runs.filter((r) => r.text).map((r) => `${DAY_NAMES[r.from]}${r.from === r.to ? "" : `–${DAY_NAMES[r.to]}`} ${r.text}`), 4);
 }
+export type CardRows = { list: Array<{ id: string; name: string; value: string | null }>; more: number };
+const price = (c: Knowledge["catalog"][number]) => (c.price_minor == null ? null : `${c.price_from ? "from " : ""}${(c.price_minor / 100).toLocaleString("en-US", { maximumFractionDigits: 2 })}${c.currency ? ` ${c.currency}` : ""}`);
+const itemsOf = (k: Knowledge, skill?: string | null) => (skill === "booking" ? k.catalog.filter((c) => c.bookable) : skill === "order" ? k.catalog.filter((c) => c.orderable) : k.catalog);
+/** The last ones added are shown: that is what the owner has just told her. */
+export function cardRows(k: Knowledge, o: OpenCard, n = 6): CardRows | null {
+  const all = o.card === "items" ? itemsOf(k, o.skill).map((c) => ({ id: c.id, name: c.name, value: price(c) ?? (c.duration_minutes ? time(c.duration_minutes) : null) }))
+    : o.card === "faqs" ? k.faqs.map((f) => ({ id: f.id, name: f.question, value: null })) : [];
+  return all.length ? { list: all.slice(-n), more: Math.max(0, all.length - n) } : null;
+}
 const time = (m: number) => (m >= 1440 && m % 1440 === 0 ? `${m / 1440} day${m === 1440 ? "" : "s"}` : m >= 60 && m % 60 === 0 ? `${m / 60} h` : `${m} min`);
 
 /** What the card shows; null: nothing filled in yet. */
@@ -51,8 +60,7 @@ export function cardSummary(k: Knowledge, skills: SkillStatus[], o: OpenCard): s
     case "handoff": return k.agent.handoff_phone_e164;
     case "whatsapp": return "On · answers messages too";
     case "items": {
-      const own = o.skill === "booking" ? k.catalog.filter((c) => c.bookable) : o.skill === "order" ? k.catalog.filter((c) => c.orderable) : k.catalog;
-      return names(own.map((c) => c.name));
+      return names(itemsOf(k, o.skill).map((c) => c.name));
     }
     case "next_step": return file ? "In your playbook file" : pb?.next_step?.action ? NEXT_STEP_LABEL[pb.next_step.action] : b.sales?.next_step ? NEXT_STEP_LABEL[b.sales.next_step as keyof typeof NEXT_STEP_LABEL] : null;
     case "customers": return short(b.sales?.who_buys ?? b.sales?.why_they_buy);
@@ -92,7 +100,7 @@ export function cardGroups(k: Knowledge, skills: SkillStatus[], setup: Setup | u
     const items = setup?.groups.find((g) => g.key === key)?.items ?? [];
     const views = cards.flatMap((card): CardView[] => {
       const open: OpenCard = { card, skill }, own = items.filter((i) => i.card === card);
-      const view = { id: `${key}.${card}`, open, title: cardTitle(open), summary: cardSummary(k, skills, open), required: own.some((i) => i.required), missing: own.some((i) => i.required && !i.done) };
+      const view = { id: `${key}.${card}`, open, title: cardTitle(open), summary: cardSummary(k, skills, open), rows: cardRows(k, open), required: own.some((i) => i.required), missing: own.some((i) => i.required && !i.done) };
       if (card !== "playbook" || !detailed || !k.blueprint.sales_playbook || k.blueprint.sales_playbook_file) return [view];
       return [...PARTS.map((part) => ({ ...view, id: `${view.id}.${part}`, open: { ...open, part }, title: PART_TITLES[part]!, summary: cardSummary(k, skills, { ...open, part }) })), { ...view, title: "Whole playbook" }];
     });

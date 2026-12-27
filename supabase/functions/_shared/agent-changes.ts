@@ -27,7 +27,7 @@ const amount = z.number({ invalid_type_error: "Enter an amount." }).min(0, "An a
 const range = z.tuple([z.string().regex(HHMM, "Times look like 09:00."), z.string().regex(HHMM, "Times look like 09:00.")]).refine(([a, b]) => a < b, "The closing time must be after the opening time.");
 const timezone = z.string().refine((v) => { try { new Intl.DateTimeFormat("en", { timeZone: v }); return true; } catch { return false; } }, "That time zone isn't known.");
 
-const FIELDS: Record<string, [label: string, schema: ZodTypeAny]> = {
+export const FIELDS: Record<string, [label: string, schema: ZodTypeAny]> = {
   "business.name": ["Business name", clean(120)], "business.industry": ["Type of business", clean(120)], "business.description": ["What you do", clean(2000)],
   "business.address": ["Address", clean(300)], "business.service_area": ["Service area", clean(300)], "business.website": ["Website", clean(300)],
   "business.timezone": ["Time zone", timezone], "business.currency": ["Currency", z.string().regex(/^[A-Za-z]{3}$/, "Choose a currency.").transform((s) => s.toUpperCase())],
@@ -84,7 +84,7 @@ const money = (minor: number | null | undefined, cur?: string | null, from?: boo
 const mins = (m: number | null | undefined) => (m == null ? "no duration" : m >= 60 && m % 60 === 0 ? `${m / 60} h` : `${m} min`);
 const words = (s: unknown) => String(s).replace(/_/g, " ");
 /** "Mon–Fri 09:00–17:00; Sat 09:00–12:00": days in a row with the same hours are said once. */
-function weekText(of: (weekday: number) => string[]): string {
+export function weekText(of: (weekday: number) => string[]): string {
   const parts: Array<{ from: number; to: number; at: number; hours: string }> = [];
   [1, 2, 3, 4, 5, 6, 0].forEach((d, i) => {
     const hours = of(d).join(", "), last = parts.at(-1);
@@ -322,6 +322,13 @@ export async function recordChanges(db: SupabaseClient, agentId: string, by: "us
   const { data, error } = await db.rpc("record_agent_changes", { p_agent: agentId, p_by: by, p_summary: o.summary ?? summaryOf(changes), p_changes: changes, p_skill: o.skill ?? null });
   if (error) { console.error(JSON.stringify({ where: "recordChanges", agent: agentId, error: error.message })); return null; } // the change itself is saved
   return data as string;
+}
+
+/** Writes one stored value that is already checked; the caller adds it to the history. `text`: what to call the change. */
+export async function writeField(db: SupabaseClient, agentId: string, path: string, value: unknown, source: Source, text?: string): Promise<Change> {
+  const k = kinds(db, agentId).field, was = await k.read(path);
+  await k.write(path, value, was.locked ? "user" : source);
+  return { target: "field", key: path, label: fieldLabel(path), text: text ?? arrow(fieldLabel(path), path, was.value, value), before: was.value, after: value, meta: was.meta ?? null };
 }
 
 /** A change to one stored value that its own function has already checked (discount, playbook). */

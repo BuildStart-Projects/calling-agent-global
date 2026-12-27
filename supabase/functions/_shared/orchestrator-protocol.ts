@@ -13,10 +13,10 @@ export type Envelope = {
 export const PROTOCOL = (actions: string, allowQuestion: boolean, allowFinish: boolean, pending: string[] = []) => `
 OUTPUT FORMAT (MANDATORY)
 Reply with ONE JSON object and nothing else:
-{"reply": string, "actions": [{"tool": string, "args": object}], "question": {"text": string, "suggestions": [string], "topic": string, "why": string} | null, "finish": {"summary": string, "defaults_applied": [string], "recommended_next": [string]} | null, "off_topic": boolean${pending.length ? ', "confirm_locked": true | false | null' : ""}}
-- "reply": your short message to the owner (confirm what you saved). Do NOT put your question here.
-- "actions": the tools to run now (may be empty). Available actions:
+{"actions": [{"tool": string, "args": object}], "reply": string, "question": {"text": string, "suggestions": [string], "topic": string, "why": string} | null, "finish": {"summary": string, "defaults_applied": [string], "recommended_next": [string]} | null, "off_topic": boolean${pending.length ? ', "confirm_locked": true | false | null' : ""}}
+- "actions": FIRST. The actions that save everything from the owner's last message (empty only when there is nothing to save). Nothing is saved without an action. Available actions:
 ${actions}
+- "reply": your short message to the owner. Only say that something is saved, added or changed when its action is above. Do NOT put your question here.
 - "question": ${allowQuestion ? "this is how you ask_question — exactly one question with 2–4 short suggestions, or null. \"why\": in one short sentence, how the answer helps the agent with customers, in the owner's language." : "must be null (no questions allowed now)."}
 - "finish": ${allowFinish ? "this is finish_onboarding — fill it when setup is complete or no questions remain, else null." : "must be null."}
 - "off_topic": true is decline_off_topic — set it when the request is unrelated (then reply, actions, question and finish are ignored).

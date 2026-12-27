@@ -5,16 +5,19 @@ import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
 import { Logo } from "@/components/brand/Logo";
+import { ACCEPT } from "@/features/documents/extract";
 import type { UploadItem } from "@/features/documents/useDocumentUpload";
 import { ConfirmCard, Receipt, SuggestionsCard, WhyWeAsk } from "./ChatCards";
 import { eventOf, type ChatMessage, type Orchestrator } from "./useOrchestrator";
 
+/** Longer pasted text than this is attached as a file. */
+const LONG_PASTE = 1500;
 export const UPLOAD_CHIP = "Upload a price list";
 
 type Props = {
   agentId: string;
   chat: Orchestrator;
-  uploads: { items: UploadItem[]; add: (f: File[]) => void; remove: (k: string) => void; clearReady: () => void; ready: Array<{ id: string; filename: string }>; busy: boolean };
+  uploads: { items: UploadItem[]; add: (f: File[]) => void; remove: (k: string) => void; clearDone: () => void; ready: Array<{ id: string; filename: string }>; failed: string[]; busy: boolean };
   placeholder?: string;
   starterChips?: string[];
   doneCard?: React.ReactNode;
@@ -45,8 +48,8 @@ export function OrchestratorChat({ agentId, chat, ...p }: Props) {
   const submit = (value?: string) => {
     const v = (value ?? text).trim();
     if ((!v && !p.uploads.ready.length) || chat.streaming) return;
-    chat.send(v || null, p.uploads.ready);
-    p.uploads.clearReady();
+    chat.send(v || null, p.uploads.ready, p.uploads.failed);
+    p.uploads.clearDone();
     setText("");
     setStuckToBottom(true);
   };
@@ -156,7 +159,7 @@ export function OrchestratorChat({ agentId, chat, ...p }: Props) {
         {p.askFile && (
           <div className="relative mb-2 flex flex-wrap items-center gap-3 rounded-2xl border-2 border-dashed border-brand-500/60 bg-accent/40 p-4 pr-10">
             <FileText className="h-6 w-6 text-brand-600 dark:text-brand-300" />
-            <div className="min-w-0 flex-1 text-sm"><p className="font-medium">Add your price list, menu or brochure</p><p className="text-xs text-muted-foreground">PDF, photo, Word or text · up to 10 MB. Then press send, and you choose what to add.</p></div>
+            <div className="min-w-0 flex-1 text-sm"><p className="font-medium">Add your price list, menu or brochure</p><p className="text-xs text-muted-foreground">PDF, photo, Word or text · up to 10 MB. Then press send: I read it and save what is in it.</p></div>
             <Button size="sm" onClick={() => fileInput.current?.click()}>Choose a file</Button>
             <button type="button" onClick={p.askFile} aria-label="Close" className="absolute right-2 top-2 rounded-full p-1.5 text-muted-foreground hover:bg-muted"><X className="h-3.5 w-3.5" /></button>
           </div>
@@ -168,7 +171,7 @@ export function OrchestratorChat({ agentId, chat, ...p }: Props) {
               <div key={u.key} className={cn("flex max-w-full items-center gap-2 rounded-lg border px-2.5 py-1.5 text-xs", u.status === "failed" && "border-destructive/40 bg-destructive/5", u.status === "ready" && "border-brand-500/40 bg-accent")}>
                 {u.status === "ready" ? <CheckCircle2 className="h-3.5 w-3.5 text-brand-600" /> : u.status === "failed" ? <AlertCircle className="h-3.5 w-3.5 text-destructive" /> : <Loader2 className="h-3.5 w-3.5 animate-spin" />}
                 <span className="max-w-[140px] truncate font-medium">{u.filename}</span>
-                <span className="truncate text-muted-foreground">· {u.label}{u.pct != null && u.status === "reading" ? ` ${Math.round(u.pct)}%` : ""}</span>
+                <span className={cn("text-muted-foreground", u.status !== "failed" && "truncate")}>· {u.label}{u.pct != null && u.status === "reading" ? ` ${Math.round(u.pct)}%` : ""}</span>
                 <button onClick={() => p.uploads.remove(u.key)} aria-label="Remove file" className="text-muted-foreground hover:text-foreground"><X className="h-3.5 w-3.5" /></button>
               </div>
             ))}
@@ -176,7 +179,7 @@ export function OrchestratorChat({ agentId, chat, ...p }: Props) {
         )}
 
         <div className="flex items-end gap-2 rounded-2xl border bg-card p-2 shadow-sm focus-within:ring-2 focus-within:ring-ring">
-          <input ref={fileInput} type="file" multiple hidden accept=".pdf,.jpg,.jpeg,.png,.webp,.heic,.docx,.txt" onChange={(e) => { addFiles([...(e.target.files ?? [])]); e.target.value = ""; }} />
+          <input ref={fileInput} type="file" multiple hidden accept={ACCEPT} onChange={(e) => { addFiles([...(e.target.files ?? [])]); e.target.value = ""; }} />
           <Button variant="ghost" size="icon" className="shrink-0" onClick={() => fileInput.current?.click()} aria-label="Attach a file"><Paperclip className="h-5 w-5" /></Button>
           <Textarea
             ref={box}
@@ -184,7 +187,10 @@ export function OrchestratorChat({ agentId, chat, ...p }: Props) {
             onChange={(e) => setText(e.target.value)}
             onPaste={(e) => {
               const files = [...e.clipboardData.files];
-              if (files.length) { e.preventDefault(); addFiles(files); }
+              if (files.length) { e.preventDefault(); return addFiles(files); }
+              // A long list becomes a file: it is read once, and isn't sent again with every message.
+              const pasted = e.clipboardData.getData("text/plain");
+              if (pasted.length > LONG_PASTE) { e.preventDefault(); addFiles([new File([pasted], "Pasted text.txt", { type: "text/plain" })]); }
             }}
             onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); if (canSend) submit(); } }}
             placeholder={p.placeholder ?? "Type your answer…"}
@@ -195,7 +201,7 @@ export function OrchestratorChat({ agentId, chat, ...p }: Props) {
             {chat.streaming ? <Loader2 className="h-4 w-4 animate-spin" /> : <ArrowUp className="h-4 w-4" />}
           </Button>
         </div>
-        <p className="mt-1.5 text-center text-[11px] text-muted-foreground">Drop a price list or menu to save typing · Enter to send</p>
+        <p className="mt-1.5 text-center text-[11px] text-muted-foreground">Drop a photo, PDF or price list to save typing · Enter to send</p>
       </div>
     </div>
   );

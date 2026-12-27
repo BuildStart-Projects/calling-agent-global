@@ -49,7 +49,7 @@ export default defineSkill({
     { key: "customers", label: "who your customers are and why they buy", card: "customers", required: false, done: (k) => Boolean(k.blueprint.sales?.who_buys && k.blueprint.sales?.why_they_buy) },
     { key: "playbook", label: "the sales playbook", card: "playbook", required: false, done: (k) => Boolean(playbookFile(k.blueprint) || k.blueprint.sales_playbook) },
   ],
-  setupTools: ["save_sales_notes"],
+  setupTools: ["save_sales_notes", "edit_sales_playbook"],
   // The owner's own playbook file gives the next step in its own words, so it isn't known here.
   nextStep: (b) => (playbookFile(b) ? null : nextStepAction(b.sales_playbook, b.sales)),
   outcomes: [],

@@ -2,9 +2,12 @@
 import { assert, assertEquals, assertRejects } from "jsr:@std/assert@1";
 import { fakeDb } from "../support/fake-db.ts";
 import { agentTables, type Skills } from "../prompts/agents.ts";
-import { openSession, runTurn } from "../../functions/_shared/setup-chat.ts";
+import { forgotToSave, openSession, runTurn } from "../../functions/_shared/setup-chat.ts";
+import { digestText, mergeDigests, parseLines } from "../../functions/_shared/file-reading.ts";
 
-const sql = await Deno.readTextFile(new URL("../../migrations/20261224000043_setup_chat_per_skill.sql", import.meta.url));
+const read = (f: string) => Deno.readTextFile(new URL(`../../migrations/${f}`, import.meta.url));
+const newest = await read("20261227000047_chat_saves_and_reads_files.sql");
+const sql = (await read("20261224000043_setup_chat_per_skill.sql")).replace("('orchestrator.base', 3,", "('old', 3,") + newest;
 const TEMPLATES = [...sql.matchAll(/\('([a-z_.]+)', (\d+), \$t\$([\s\S]*?)\$t\$/g)].map((m) => ({ id: m[1], key: m[1], version: Number(m[2]), body: m[3], active: true }));
 for (const key of ["orchestrator.mode.knowledge", "playbook.generic"]) TEMPLATES.push({ id: key, key, version: 1, body: `(${key})`, active: true });
 
@@ -17,7 +20,7 @@ function world(line: "sales" | "booking" | "order", o: { skills?: Skills; status
   t.prompt_templates.push(...TEMPLATES); t.orchestrator_sessions = []; t.orchestrator_messages = []; t.documents = []; t.availability_exceptions = []; t.industry_playbooks = []; t.usage_events = [];
   const db = fakeDb(t, { charge_usage: () => null, record_usage: () => null }), prompts: string[] = [];
   let seq = 0;
-  const turn = async (mode: string, input: { message?: string | null; docs?: string[]; confirm?: boolean; skill?: string }, ...replies: Reply[]) => {
+  const turn = async (mode: string, input: { message?: string | null; docs?: string[]; confirm?: boolean; skill?: string; failed?: string[] }, ...replies: Reply[]) => {
     const session = await openSession(db, t.agents[0], { mode, skillKey: input.skill, questions: { main: 5, helper: 3 } });
     const events: Array<[string, any]> = [], real = globalThis.fetch;
     Deno.env.set("OPENROUTER_API_KEY", "test");
@@ -27,7 +30,7 @@ function world(line: "sales" | "booking" | "order", o: { skills?: Skills; status
       return Promise.resolve(r === "down" ? new Response("{}", { status: 402 }) : new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify(r) }, finish_reason: "stop" }], usage: { prompt_tokens: 0, completion_tokens: 0 } })));
     }) as any;
     try {
-      await runTurn({ send: (e, d) => events.push([e, structuredClone(d)]), db, agent: t.agents[0], workspace: t.workspaces[0], session, message: input.message ?? null, attachmentIds: input.docs ?? [], confirm: input.confirm ?? null, model: "m", free: true, requestId: "r" });
+      await runTurn({ send: (e, d) => events.push([e, structuredClone(d)]), db, agent: t.agents[0], workspace: t.workspaces[0], session, message: input.message ?? null, attachmentIds: input.docs ?? [], failedFiles: input.failed, confirm: input.confirm ?? null, model: "m", free: true, requestId: "r" });
     } finally { globalThis.fetch = real; Deno.env.delete("OPENROUTER_API_KEY"); }
     for (const m of t.orchestrator_messages) m.created_at = m.seq ??= String(++seq).padStart(6, "0"); // same-millisecond rows keep their order
     return { events, names: events.map((e) => e[0]), get: (n: string) => events.find((e) => e[0] === n)?.[1], session: t.orchestrator_sessions.find((s: any) => s.id === session.id) };
@@ -45,7 +48,7 @@ Deno.test("first setup: 5 questions and 3 for each helper, only about the chosen
   assertEquals(r.names, ["question", "readiness"]);
   const p = w.prompts[0]!;
   assert(p.includes("SALES: she") && p.includes("BOOKINGS: she") && !p.includes("ORDERS: she") && p.includes("Sales (main skill), Bookings (helps)"));
-  assert(p.includes("set_handoff_phone, save_sales_notes, set_availability)") && /^- set_availability/m.test(p), "the tools of the skills"); assert(!/\{\{/.test(p), "every placeholder is filled");
+  assert(p.includes("set_handoff_phone, save_sales_notes, edit_sales_playbook, set_availability)") && /^- set_availability/m.test(p), "the tools of the skills"); assert(!/\{\{/.test(p), "every placeholder is filled");
   assert(p.includes("weekly booking hours (Bookings)"));
   // Adding a skill while setup is going on adds questions.
   w.t.agent_skills.push({ agent_id: "a1", skill_key: "order", role: "helper", enabled: false, enabled_at: null, settings: {} });
@@ -101,12 +104,85 @@ Deno.test("a value the owner set by hand: asked first, then changed", async () =
   assertEquals([w.t.catalog_items[0].price_minor, no.get("token").text, w.prompts.length], [900_000, "Kept as it was.", 1], "a button needs no AI");
 });
 
-Deno.test("facts from a file are suggestions", async () => {
+const PRICES = `I| Chat Starter | 4999 | LKR | | per month, 500 contacts | Normal price=6999
+I| Chat Growth | 10,999 | LKR | | per month
+?I| Calls Pro | 1999 | LKR
+I| Haircut | 3000
+B| website | chat.example
+B| name | Other Name
+H| mon-fri | 09:00-17:00
+Q| Is there a contract? | No, cancel any month.`;
+const file = (id: string, lines: string, filename = "prices.jpg") => { const digest = mergeDigests([parseLines(lines).digest]); return { id, agent_id: "a1", filename, status: "ready", digest, digest_summary: digestText(digest), raw_text: null, created_at: id }; };
+
+Deno.test("a file is saved by its number; unclear items and clashes are shown first", async () => {
   const w = world("sales");
-  w.t.documents.push({ id: "d1", agent_id: "a1", filename: "menu.pdf", status: "ready", digest_summary: "Facial 4000, 45 minutes. Haircut 3000", raw_text: "" });
-  const r = await w.turn("knowledge", { docs: ["d1"] }, act("upsert_catalog_items", { items: [{ kind: "service", name: "Facial", price: 4000, duration_minutes: 45 }, { kind: "service", name: "Haircut", price: 3000 }] }, { reply: "Found 2." }));
-  assertEquals([w.t.catalog_items.length, w.t.catalog_items[1].price_minor, r.names.includes("saved")], [4, 250_000, false]);
-  assertEquals([r.get("suggestions").source, r.get("suggestions").items.map((i: any) => i.text)], ["menu.pdf", ["Added Facial · 45 min · 4,000 USD", "Haircut: price 2,500 → 3,000 USD"]]);
+  w.t.documents.push(file("d1", PRICES));
+  w.bp().data.business = { ...w.bp().data.business, name: "My Salon" };
+  const r = await w.turn("knowledge", { docs: ["d1"] }, act("save_from_file", { file: 1 }, { reply: "I saved the list." }));
+  assertEquals(w.prompts.length, 1, "one call for the whole list");
+  assert(w.prompts[0]!.includes("[FILE 1: prices.jpg]") && w.prompts[0]!.includes("1. Chat Starter 4,999 LKR · Normal price 6,999"));
+  const item = (n: string) => w.t.catalog_items.find((c: any) => c.name === n);
+  assertEquals([item("Chat Starter").price_minor, item("Chat Starter").description, item("Chat Starter").source], [499_900, "per month, 500 contacts · Normal price: 6,999 LKR", "document"]);
+  assertEquals([item("Chat Growth").price_minor, item("Haircut").price_minor, item("Calls Pro")], [1_099_900, 300_000, undefined], "an item that was there gets its new price");
+  assertEquals([w.bp().data.business.name, w.bp().data.business.website], ["My Salon", "chat.example"]);
+  assertEquals(r.get("suggestions").items.map((i: any) => i.text), ["Added Calls Pro · 1,999 LKR", "Business name: My Salon → Other Name", "Opening hours: Mon–Fri 09:00–18:00; Sat 10:00–15:00 → Mon–Fri 09:00–17:00"]);
+  assertEquals(w.t.agent_blueprint_versions.length, 1, "one entry to undo");
+});
+
+Deno.test("only a part of a file, or its other price, also later in the chat", async () => {
+  const w = world("sales");
+  w.t.documents.push(file("d1", PRICES));
+  await w.turn("knowledge", { message: "Only the starter", docs: ["d1"] }, act("save_from_file", { file: 1, only: ["Starter"] }));
+  assertEquals(w.t.catalog_items.some((c: any) => c.name === "Chat Growth"), false);
+  await w.turn("knowledge", { message: "Use the normal price, and add number 2" }, act("save_from_file", { file: "1", only: [1, 2], price_label: "normal price" }));
+  assert(w.prompts.at(-1)!.includes("file 1 = prices.jpg, 4 items"));
+  assertEquals(w.t.catalog_items.filter((c: any) => /^Chat/.test(c.name)).map((c: any) => c.price_minor), [699_900, 1_099_900]);
+});
+
+Deno.test("a pasted list is saved by the chat itself, whatever small mistakes the AI makes in it", async () => {
+  const w = world("sales", { empty: true });
+  const r = await w.turn("onboarding", { message: '{"name":"Chat Starter","price":4999},{"name":"Land plot","price":"25,000,000"},{"name":"Demo"}' }, act("upsert_catalog_items", { items: [
+    { name: "Chat Starter", kind: "package", price: "4,999", currency: "Rs.", description: null, duration_minutes: null }, { name: "Land plot", price: 25_000_000, kind: null }, { name: "Demo", kind: "service", price: null }] }));
+  assertEquals(w.t.catalog_items.map((c: any) => [c.name, c.price_minor]), [["Chat Starter", 499_900], ["Land plot", 2_500_000_000], ["Demo", null]]);
+  assertEquals(r.get("saved").lines.length, 3);
+});
+
+Deno.test("saying it is saved without saving it is corrected before the owner sees it", async () => {
+  const w = world("sales", { empty: true });
+  const r = await w.turn("onboarding", { message: "Starter is 4999 and Growth is 10999" }, { reply: "I found 2 packages. You can add them below.", actions: [] }, act("upsert_catalog_items", { items: [{ name: "Starter", price: 4999 }, { name: "Growth", price: 10999 }] }));
+  assertEquals([w.t.catalog_items.length, r.get("token").text, w.prompts.length], [2, "Saved.", 2]);
+  await w.turn("onboarding", { message: "Thanks" }, { reply: "You're welcome.", actions: [] });
+  assertEquals(w.prompts.length, 3, "small talk costs one call");
+  assert(forgotToSave("මම ඒවා එකතු කළා", "ok", "", 0) && !forgotToSave("Which one?", "The one for 4999", "Starter 4999", 0));
+});
+
+Deno.test("a file that couldn't be read is never described", async () => {
+  const w = world("sales");
+  await w.turn("knowledge", { message: "these are the prices", failed: ["photo.jpg"] }, { reply: "I couldn't open photo.jpg.", actions: [] });
+  assert(w.prompts[0]!.includes("tried to attach photo.jpg, but it could not be read") && !w.prompts[0]!.includes("- save_from_file:"));
+});
+
+Deno.test("everything on the cards can be changed by asking", async () => {
+  const w = world("sales", { skills: { main: "sales", helpers: ["booking"] } });
+  const all = async (message: string, ...actions: Array<[string, unknown]>) => { const r = await w.turn("knowledge", { message }, { reply: "Done.", actions: actions.map(([tool, args]) => ({ tool, args })) }, { reply: "Not everything.", actions: [] }, { reply: "Not everything.", actions: [] }); return r.get("saved")?.lines.map((l: any) => l.text) ?? []; };
+  w.t.availability_rules = [1, 2, 6].map((weekday) => ({ agent_id: "a1", weekday, start_time: "09:00:00", end_time: "17:00:00", source: "ai" }));
+  assertEquals(await all("Saturday 10 to 2", ["set_availability", { weekly: { sat: [["10:00", "14:00"]] } }]), ["Booking hours: Mon–Tue 09:00–17:00; Sat 09:00–17:00 → Mon–Tue 09:00–17:00; Sat 10:00–14:00"], "the other days stay");
+  await all("Closed on Saturday", ["set_availability", { weekly: { sat: [] } }]);
+  assertEquals(w.t.availability_rules.map((r: any) => r.weekday), [1, 2]);
+  assertEquals(await all("Closed on 31 Dec 2026", ["set_availability", { exceptions: [{ date: "2026-12-31", closed: true }] }]), ["Closed on 2026-12-31"]);
+  assertEquals(await all("Open on the 31st after all", ["set_availability", { exceptions: [{ date: "2026-12-31", remove: true }] }]), ["2026-12-31 is a normal day again"]);
+  await all("Address is 5 Main St", ["update_blueprint", { business: { address: "5 Main St", website: null } }]);
+  assertEquals(await all("Remove the address", ["update_blueprint", { clear: ["business.address"] }]), ["Address: 5 Main St → empty"]);
+  assertEquals(await all("Ask for the address when booking", ["update_blueprint", { collect_fields: ["address"], collect_for: "booking" }]), ["Bookings: details to collect: address"]);
+  assertEquals((await all("Say welcome!", ["set_messages", { welcome_message: "Welcome!", emoji_level: "none" }])).length, 2);
+  w.t.faqs = [{ id: "q1", agent_id: "a1", question: "Do you deliver?", answer: "No", locked: false }];
+  assertEquals(await all("We deliver now", ["upsert_faqs", { faqs: [{ match_question: "do you deliver", answer: "Yes" }] }]), ["Changed the question “Do you deliver?”"]);
+  assertEquals(await all("remove that question", ["upsert_faqs", { faqs: [{ match_question: "Do you deliver?", remove: true }] }]), ["Removed the question “Do you deliver?”"]);
+  w.bp().data.sales_playbook = { customer_types: [{ name: "Parents", how_to_spot: "", problems: [], pitch_points: ["Safe"] }], discovery_questions: [], objections: [], proof: [], offer: null, next_step: { action: "demo", how: "" }, never_say: [] };
+  assertEquals(await all("Too expensive? Say monthly is fine", ["edit_sales_playbook", { objection: { objection: "Too expensive", answer: "You can pay monthly" }, never_say: "Cheap" }]), ["Sales playbook: added the answer to “Too expensive”, never say “Cheap”"]);
+  assertEquals(w.bp().data.sales_playbook.objections.length, 1);
+  assertEquals(await all("Remove parents", ["edit_sales_playbook", { remove: ["Parents"] }]), [], "a playbook keeps at least one customer type");
+  assertEquals(await all("Remove hair colour", ["upsert_catalog_items", { items: [{ match_ref: w.t.catalog_items[0].ref, name: "Hair colour", remove: true }] }]), ["Removed Hair colour"]);
 });
 
 Deno.test("the AI is down: the message is kept, and trying again uses it with its files", async () => {
@@ -116,7 +192,7 @@ Deno.test("the AI is down: the message is kept, and trying again uses it with it
   assertEquals([r.names, w.t.orchestrator_messages.length, r.session.questions_asked], [["ai_unavailable", "readiness"], 1, 0]);
   const again = await w.turn("onboarding", {}, ask("Next?"));
   assertEquals([again.names, w.t.orchestrator_messages.length], [["question", "readiness"], 2]);
-  assert(w.prompts.at(-1)!.includes("[DOCUMENT menu.pdf]"));
+  assert(w.prompts.at(-1)!.includes("[FILE TEXT: menu.pdf]"));
   assertEquals((await w.turn("onboarding", {})).names, ["readiness"], "opening the page again starts nothing");
 });
 

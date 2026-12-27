@@ -17,12 +17,20 @@ export function GroupState({ g }: { g: CardGroup }) {
 }
 
 export function CardRow({ c, flash, onOpen, boxed }: { c: CardView; flash?: number; onOpen: (o: OpenCard) => void; boxed?: boolean }) {
-  const on = useFlash(flash);
+  const on = useFlash(flash), row = useRef<HTMLButtonElement>(null);
+  // What just changed comes into view, after its group has opened.
+  useEffect(() => { if (!on) return; const t = window.setTimeout(() => row.current?.scrollIntoView({ block: "nearest", behavior: "smooth" }), 250); return () => window.clearTimeout(t); }, [on]);
   return (
-    <button type="button" onClick={() => onOpen(c.open)} className={cn("group flex w-full items-start gap-3 text-left transition-colors hover:bg-muted/50", boxed ? "h-full rounded-xl border bg-card p-4 shadow-soft hover:border-brand-500/50" : "rounded-lg px-3 py-2.5", on && "animate-fill-glow", c.missing && boxed && "border-warning/50")}>
+    <button ref={row} type="button" onClick={() => onOpen(c.open)} className={cn("group flex w-full items-start gap-3 text-left transition-colors hover:bg-muted/50", boxed ? "h-full rounded-xl border bg-card p-4 shadow-soft hover:border-brand-500/50" : "rounded-lg px-3 py-2.5", on && "animate-fill-glow", c.missing && boxed && "border-warning/50")}>
       <span className="min-w-0 flex-1">
-        <span className="block text-sm font-medium">{c.title}</span>
-        <span className={cn("mt-0.5 line-clamp-2 block text-xs", c.missing ? "text-warning" : "text-muted-foreground")}>{c.summary ? `${c.summary}${c.missing ? " · not complete yet" : ""}` : c.missing ? "Needed before this works" : "Not set yet"}</span>
+        <span className="block text-sm font-medium">{c.title}{c.rows && !boxed && <span className="ml-1.5 font-normal text-muted-foreground">{c.rows.list.length + c.rows.more}</span>}</span>
+        {c.rows && !boxed ? (
+          <span className="mt-1 block space-y-1 text-xs text-muted-foreground">
+            {c.rows.list.map((r) => <span key={r.id} className="flex gap-3"><span className="min-w-0 flex-1 truncate">{r.name}</span>{r.value ? <span className="shrink-0 tabular-nums text-foreground">{r.value}</span> : c.open.card === "items" && <span className="shrink-0">no price</span>}</span>)}
+            {c.rows.more > 0 && <span className="block">and {c.rows.more} more</span>}
+            {c.missing && <span className="block text-warning">Not complete yet</span>}
+          </span>
+        ) : <span className={cn("mt-0.5 line-clamp-2 block text-xs", c.missing ? "text-warning" : "text-muted-foreground")}>{c.summary ? `${c.summary}${c.missing ? " · not complete yet" : ""}` : c.missing ? "Needed before this works" : "Not set yet"}</span>}
       </span>
       <span className="mt-0.5 inline-flex shrink-0 items-center gap-1 text-xs font-medium text-brand-700 dark:text-brand-300">
         {c.summary ? <Pencil className="h-4 w-4 text-muted-foreground transition-colors group-hover:text-brand-600" aria-label="Edit" /> : <><Plus className="h-3.5 w-3.5" />Add</>}

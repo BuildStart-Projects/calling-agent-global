@@ -11,8 +11,14 @@ const NUMBER_WORDS: Record<string, number> = {
   single: 1, couple: 2, pair: 2, dozen: 12,
 };
 
-export function numbersIn(text: string): Set<string> {
-  const out = new Set<string>();
+const TIMES: Array<[RegExp, number]> = [[/(\d+(?:\.\d+)?)\s*k\b/gi, 1_000], [/(\d+(?:\.\d+)?)\s*(?:lakhs?|lacs?|ලක්ෂ)/gi, 100_000], [/(\d+(?:\.\d+)?)\s*(?:million|mn|m)\b/gi, 1_000_000]];
+const ZEROS = [0x660, 0x6f0, 0x966, 0x9e6, 0xe50]; // Arabic, Persian, Hindi, Bengali and Thai digits
+const westernDigits = (s: string) => s.replace(/[٠-٩۰-۹०-९০-৯๐-๙]/g, (c) => { const n = c.codePointAt(0)!; return String(n - ZEROS.find((z) => n >= z && n < z + 10)!); });
+
+export function numbersIn(source: string): Set<string> {
+  const out = new Set<string>(), text = westernDigits(source);
+  // "15k", "2.5 lakh", "1.2 million"
+  for (const [re, by] of TIMES) for (const m of text.matchAll(re)) out.add(String(Math.round(Number(m[1]) * by)));
   for (const w of text.toLowerCase().match(/[a-z]+/g) ?? []) if (w in NUMBER_WORDS) out.add(String(NUMBER_WORDS[w]));
   for (const m of text.matchAll(/\d+(?:[.,]\d+)?/g)) {
     const raw = m[0].replace(",", ".");
@@ -22,8 +28,8 @@ export function numbersIn(text: string): Set<string> {
       if (Number.isInteger(n)) out.add(String(n));
     }
   }
-  // "1,500" style thousands
-  for (const m of text.matchAll(/\d{1,3}(?:,\d{3})+/g)) out.add(String(Number(m[0].replace(/,/g, ""))));
+  // "1,500" and "1,50,000" style thousands
+  for (const m of text.matchAll(/\d{1,3}(?:,\d{2,3})*,\d{3}(?:\.\d+)?/g)) out.add(String(Number(m[0].replace(/,/g, ""))));
   return out;
 }
 
@@ -32,7 +38,7 @@ export class Provenance {
   private digits: string;
   constructor(private source: string) {
     this.nums = numbersIn(source);
-    this.digits = source.replace(/\D/g, "");
+    this.digits = westernDigits(source).replace(/\D/g, "");
   }
   hasNumber(n: number): boolean {
     return this.nums.has(String(n)) || this.nums.has(String(Number(n.toFixed(2))));

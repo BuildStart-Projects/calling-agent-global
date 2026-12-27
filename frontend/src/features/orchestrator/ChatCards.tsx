@@ -19,19 +19,21 @@ export function WhyWeAsk({ text }: { text: string }) {
   );
 }
 
+const FEW = 5;
 const LIVE_LINE: Record<string, string> = { now: "Live now", soon: "Live within 5 minutes" };
 export function Receipt({ agentId, e, onUndone }: { agentId: string; e: SavedEvent; onUndone: () => void }) {
   const qc = useQueryClient();
   const [busy, setBusy] = useState(false), [all, setAll] = useState(false);
-  const lines = all ? e.lines : e.lines.slice(0, 3);
+  const lines = all ? e.lines : e.lines.slice(0, FEW);
   const undo = async () => { setBusy(true); if (await putBack(qc, agentId, e.change_id!)) onUndone(); setBusy(false); };
   return (
     <div className={cn("rounded-xl border border-brand-500/30 bg-accent/60 px-3.5 py-2.5 text-sm", e.undone && "opacity-60")}>
       <div className="flex items-start gap-2">
         <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-brand-600 dark:text-brand-300" />
-        <ul className={cn("min-w-0 flex-1 space-y-0.5", e.undone && "line-through")}>
+        <ul className={cn("min-w-0 flex-1 space-y-0.5", all && "max-h-72 overflow-y-auto", e.undone && "line-through")}>
+          {e.lines.length > FEW && <li className="font-medium">Saved {e.lines.length} things</li>}
           {lines.map((l, i) => <li key={i} className="break-words">{l.text}</li>)}
-          {e.lines.length > 3 && !all && <li><button onClick={() => setAll(true)} className="text-xs text-brand-700 hover:underline dark:text-brand-300">+ {e.lines.length - 3} more</button></li>}
+          {e.lines.length > FEW && !all && <li><button onClick={() => setAll(true)} className="text-xs text-brand-700 hover:underline dark:text-brand-300">+ {e.lines.length - FEW} more</button></li>}
         </ul>
         {e.change_id && !e.undone && <button onClick={() => void undo()} disabled={busy} className="shrink-0 text-xs font-medium text-brand-700 hover:underline disabled:opacity-60 dark:text-brand-300">{busy ? "Undoing…" : "Undo"}</button>}
       </div>
@@ -52,17 +54,17 @@ export function ConfirmCard({ e, disabled, onAnswer }: { e: ConfirmEvent; disabl
   );
 }
 
-/** Nothing from a file is added without the owner agreeing. */
+/** From a file: what wasn't clearly readable, or would replace something she already knows. */
 export function SuggestionsCard({ agentId, messageId, e, onAdded }: { agentId: string; messageId: string; e: SuggestionsEvent; onAdded: (picks: number[]) => void }) {
   const { acceptSuggestions } = useChanges(agentId);
   const left = e.items.flatMap((x, i) => (x.added ? [] : [i]));
   const [review, setReview] = useState(false), [hidden, setHidden] = useState(false), [busy, setBusy] = useState(false);
   const [picked, setPicked] = useState<Set<number>>(() => new Set(left));
   const add = async (picks: number[]) => { setBusy(true); if (await acceptSuggestions(messageId, picks)) { onAdded(picks); setReview(false); } setBusy(false); };
-  if (hidden) return <button onClick={() => setHidden(false)} className="text-xs text-muted-foreground hover:underline">Skipped {left.length} found in {e.source || "your file"}. Show again</button>;
+  if (hidden) return <button onClick={() => setHidden(false)} className="text-xs text-muted-foreground hover:underline">Skipped {left.length} from {e.source || "your file"}. Show again</button>;
   return (
     <div className="overflow-hidden rounded-xl border bg-card text-sm shadow-sm">
-      <p className="flex items-center gap-2 border-b bg-muted/40 px-4 py-2.5 font-medium"><FileText className="h-4 w-4 text-info" /><span className="min-w-0 truncate">Found {e.items.length} in {e.source || "your file"}</span></p>
+      <p className="flex items-center gap-2 border-b bg-muted/40 px-4 py-2.5 font-medium"><FileText className="h-4 w-4 text-info" /><span className="min-w-0 truncate">Please check {e.items.length === 1 ? "this one" : `these ${e.items.length}`} from {e.source || "your file"}</span></p>
       <ul className={cn("divide-y overflow-y-auto", review ? "max-h-80" : "max-h-44")}>
         {e.items.map((x, i) => (
           <li key={i}>

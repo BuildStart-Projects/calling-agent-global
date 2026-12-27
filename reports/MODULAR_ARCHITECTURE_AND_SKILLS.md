@@ -1,6 +1,6 @@
 # Modular agents and skills: plan
 
-Status: **built and tested locally (24–27 December 2026), not deployed to supabase3 yet.** What is left is unticked in section 11.12. For how it was meant to work, start with the build spec in section 11. First version 2026-12-13, updated 2026-12-17 (section 5: user experience and UI) and 2026-12-24 (skill map, price and discounts, where results show up, agent names and choosing an agent; then checked against the code, corrected, and the build spec added). Based on the current code and the live supabase3 data.
+Status: **built, and live since 27 December 2026** (migrations 41–45 and the functions are on supabase3; M6 is not). What is left is unticked in section 11.12. For how it was meant to work, start with the build spec in section 11. First version 2026-12-13, updated 2026-12-17 (section 5: user experience and UI) and 2026-12-24 (skill map, price and discounts, where results show up, agent names and choosing an agent; then checked against the code, corrected, and the build spec added). Based on the current code and the live supabase3 data.
 
 ---
 

@@ -1,6 +1,7 @@
 // In-browser number extraction for campaign imports (no tokens, nothing uploaded but the final rows).
 import { findPhoneNumbersInText, parsePhoneNumberFromString, type CountryCode } from "libphonenumber-js/max";
-import { extractText, type ProgressFn } from "@/features/documents/extract";
+import type { ProgressFn } from "@/features/documents/extract";
+import { extractText } from "@/features/documents/ocr";
 
 export type ImportRow = { phone: string; name: string | null; vars: Record<string, string> };
 export type ImportResult = { rows: ImportRow[]; columns?: { phone: string; name: string | null; extra: string[] }; scanned: number };
