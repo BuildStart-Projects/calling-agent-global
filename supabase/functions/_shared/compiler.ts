@@ -234,7 +234,7 @@ export async function ensureShortTexts(db: SupabaseClient, c: CompileContext): P
   const mcfg = c.messaging;
   const lang = cfg?.language ?? "en-US";
   const businessName = String(c.blueprint.business?.name ?? "").trim();
-  const needs = !cfg?.greeting || !cfg?.missed_call_message || !cfg?.off_topic_reply || !cfg?.handoff_caller_line || !mcfg?.welcome_message || !mcfg?.off_topic_reply;
+  const needs = !cfg?.greeting || !cfg?.callback_greeting || !cfg?.missed_call_message || !cfg?.off_topic_reply || !cfg?.handoff_caller_line || !mcfg?.welcome_message || !mcfg?.off_topic_reply;
   if (!needs) return { usage: { input_tokens: 0, output_tokens: 0, estimated: false }, updated: false };
   const none: Usage = { input_tokens: 0, output_tokens: 0, estimated: false };
   if (!businessName) { useStandardTexts(c, "", lang); return { usage: none, updated: false, standard: "no_name" }; }

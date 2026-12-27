@@ -71,3 +71,12 @@ export class Provenance {
     return true;
   }
 }
+
+/** Amounts, dates and other digits in a text must come from the owner or from what is already saved. */
+export function unknownNumbers(text: string, known: string, provenance: Provenance): string[] {
+  const saved = new Set([...known.matchAll(/\d[\d,]*(?:\.\d+)?/g)].map((m) => Number(m[0].replace(/,/g, ""))));
+  return [...text.matchAll(/\d[\d,]*(?:\.\d+)?/g)].map((m) => m[0]).filter((d) => {
+    const n = Number(d.replace(/,/g, ""));
+    return !saved.has(n) && !provenance.hasNumber(n);
+  });
+}

@@ -33,7 +33,8 @@ export default defineSkill({
   onAdd: async (db, agentId, timezone) => {
     const { data } = await db.from("booking_settings").select("agent_id").eq("agent_id", agentId).maybeSingle();
     if (data) return;
-    const { error } = await db.from("booking_settings").insert({ agent_id: agentId, timezone });
+    const { data: bp } = await db.from("agent_blueprints").select("data").eq("agent_id", agentId).maybeSingle(); // the owner may have given another one
+    const { error } = await db.from("booking_settings").insert({ agent_id: agentId, timezone: bp?.data?.business?.timezone ?? timezone });
     if (error) throw new Error(`Couldn't create the booking settings: ${error.message}`);
   },
 });

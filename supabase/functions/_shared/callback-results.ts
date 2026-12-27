@@ -10,7 +10,7 @@ export async function failScheduledCall(db: SupabaseClient, row: Record<string, 
   const { data: updated } = await db.from("scheduled_calls").update({ status: "failed", last_error: why.slice(0, 300), locked_at: null, updated_at: now })
     .eq("id", row.id).in("status", ["scheduled", "dialing"]).select("id").maybeSingle();
   if (!updated || row.owner_alerted_at) return;
-  const tz = await ownerTimezone(db, row.workspace_id);
+  const tz = await ownerTimezone(db, row.workspace_id, row.agent_id);
   const { data: contact } = row.contact_id ? await db.from("contacts").select("name").eq("id", row.contact_id).maybeSingle() : { data: null };
   const who = contact?.name ? `${contact.name} (${row.phone_e164})` : row.phone_e164;
   const text = `*Scheduled callback not completed*\nCustomer: ${who}\nPromised for: ${speakable(new Date(row.due_at), tz)}\nWhy: ${why}\n` +

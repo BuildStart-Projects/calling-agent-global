@@ -1,5 +1,5 @@
 // One turn of the setup chat, streamed as events.
-//   token · blueprint_patch · confirm · suggestions · question · refused · saved · done · readiness · live · ai_unavailable · error · end
+//   token · blueprint_patch · confirm · playbook_choice · playbook_answers · suggestions · question · refused · saved · done · readiness · live · ai_unavailable · error · end
 // "readiness" is always the last event of the reply itself; "live" may follow when a live agent has been updated.
 import { z } from "npm:zod@3.25.76";
 import { serveHandler, corsHeaders, HttpError, readJson } from "../_shared/http.ts";
@@ -21,6 +21,9 @@ const Body = z.object({
   failed_files: z.array(z.string().max(200)).max(5).optional(),
   /** The buttons under "You set this yourself": replace it or keep it. */
   confirm_change: z.boolean().optional(),
+  /** The buttons under "Your playbook says something else": one answer for each line, in the order shown (null: not now), and the message they are under. */
+  playbook_choices: z.array(z.enum(["new", "playbook"]).nullable()).min(1).max(200).optional(),
+  playbook_message_id: z.string().uuid().optional(),
 });
 
 serveHandler("orchestrator-chat", async (req, { requestId }) => {
@@ -50,7 +53,7 @@ serveHandler("orchestrator-chat", async (req, { requestId }) => {
       const send = (event: string, data: unknown) => { try { controller.enqueue(enc.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`)); } catch { /* page closed */ } };
       try {
         await runTurn({
-          send, db, agent, workspace, session, message: body.message ?? null, attachmentIds: body.attachment_ids ?? [], failedFiles: body.failed_files ?? [], confirm: body.confirm_change ?? null,
+          send, db, agent, workspace, session, message: body.message ?? null, attachmentIds: body.attachment_ids ?? [], failedFiles: body.failed_files ?? [], confirm: body.confirm_change ?? null, choices: body.playbook_choices ?? null, choicesFor: body.playbook_message_id ?? null,
           model: (settings.models?.orchestrator as string) ?? MODELS.orchestrator, free, requestId,
         });
       } catch (err) {

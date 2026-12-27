@@ -68,7 +68,10 @@ export function speakable(d: Date, tz: string, now = new Date()): string {
   return sameDay ? `today at ${time}` : `${day} at ${time}`;
 }
 
-export async function ownerTimezone(db: SupabaseClient, workspaceId: string): Promise<string> {
+/** The agent's own time zone when the owner gave one (the same one that is in its instructions), else the account's. */
+export async function ownerTimezone(db: SupabaseClient, workspaceId: string, agentId?: string): Promise<string> {
+  const own = agentId ? (await db.from("agent_blueprints").select("data").eq("agent_id", agentId).maybeSingle()).data?.data?.business?.timezone : null;
+  if (own) return validTz(own as string);
   const { data } = await db.from("workspaces").select("timezone").eq("id", workspaceId).maybeSingle();
   return validTz(data?.timezone as string | null);
 }
@@ -90,7 +93,7 @@ export type ScheduleInput = {
 export async function scheduleCallback(p: ScheduleInput): Promise<Record<string, unknown>> {
   const phone = p.contact?.phone_e164;
   if (!phone) return { ok: false, error: "The caller's number is unknown, so a callback can't be scheduled. Ask them to call back instead." };
-  const tz = await ownerTimezone(p.db, p.workspaceId);
+  const tz = await ownerTimezone(p.db, p.workspaceId, p.agent.id);
   const now = new Date();
   const { due, source } = resolveCallbackTime(p.whenIso, now, tz);
   const clip = (v: unknown, n: number) => (typeof v === "string" ? v.replace(/\s+/g, " ").trim().slice(0, n) || null : null);

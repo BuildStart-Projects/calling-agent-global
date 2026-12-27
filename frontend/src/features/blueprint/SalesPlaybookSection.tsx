@@ -93,7 +93,7 @@ function UploadedPlaybook({ agentId, file, flashStamp, onDone }: { agentId: stri
       <div className="space-y-4">
         <p className="flex flex-wrap items-center gap-1.5 rounded-lg bg-muted/60 px-3 py-2 text-xs text-muted-foreground">
           <FileText className="h-3.5 w-3.5" /><span className="font-medium text-foreground">{file.filename}</span>
-          <span>uploaded {new Date(file.uploaded_at).toLocaleString()}. Your agent follows this file instead of the default playbook.</span>
+          <span>uploaded {new Date(file.uploaded_at).toLocaleString()}. {file.edited_at ? `Changed in the chat ${new Date(file.edited_at).toLocaleString()}. ` : ""}Your agent follows this file instead of the default playbook.</span>
         </p>
         <MarkdownView text={file.content} />
         <div className="flex flex-wrap gap-2 border-t pt-3">

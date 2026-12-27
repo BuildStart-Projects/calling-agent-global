@@ -2,13 +2,13 @@
 // found in a file.
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { Check, CheckCircle2, FileText, HelpCircle, Loader2, Lock } from "lucide-react";
+import { Check, BookOpen, CheckCircle2, ChevronDown, FileText, HelpCircle, Loader2, Lock } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { cn } from "@/lib/utils";
 import { putBack, useChanges } from "@/features/knowledge/useChanges";
-import type { ConfirmEvent, SavedEvent, SuggestionsEvent } from "./useOrchestrator";
+import type { ConfirmEvent, PlaybookAnswer, PlaybookChoiceEvent, SavedEvent, SuggestionsEvent } from "./useOrchestrator";
 
 export function WhyWeAsk({ text }: { text: string }) {
   return (
@@ -49,6 +49,52 @@ export function ConfirmCard({ e, disabled, onAnswer }: { e: ConfirmEvent; disabl
       <ul className="mt-1.5 space-y-0.5 text-muted-foreground">{e.lines.map((l, i) => <li key={i}>{l.text}</li>)}</ul>
       {e.answer ? <p className="mt-2 text-xs text-muted-foreground">{e.answer === "yes" ? "Changed" : "Kept as it was"}</p> : (
         <div className="mt-3 flex gap-2"><Button size="sm" disabled={disabled} onClick={() => onAnswer(true)}>Yes, change it</Button><Button size="sm" variant="outline" disabled={disabled} onClick={() => onAnswer(false)}>No, keep it</Button></div>
+      )}
+    </div>
+  );
+}
+
+const ANSWERED = { new: "Uses the new one", playbook: "Kept the playbook", replaced: "Asked again below" };
+/** A new detail and her sales playbook say different things. Nothing is saved until the owner has chosen. */
+export function PlaybookChoiceCard({ e, disabled, onAnswer }: { e: PlaybookChoiceEvent; disabled: boolean; onAnswer: (answers: Array<PlaybookAnswer | null>) => void }) {
+  const [picked, setPicked] = useState<Record<number, PlaybookAnswer>>({}), [places, setPlaces] = useState(false);
+  const open = e.items.flatMap((x, i) => (x.answer ? [] : [i])), several = e.items.length > 1, ready = open.every((i) => picked[i]);
+  const all = (a: PlaybookAnswer) => onAnswer(e.items.map((x) => (x.answer ? null : a)));
+  const edits = e.items.filter((x) => !x.answer).flatMap((x) => x.places);
+  return (
+    <div className="overflow-hidden rounded-xl border border-warning/40 bg-card text-sm shadow-sm">
+      <p className="flex items-center gap-2 border-b border-warning/30 bg-warning/5 px-4 py-2.5 font-medium"><BookOpen className="h-4 w-4 shrink-0 text-warning" />Which one should she use?</p>
+      <ul className={cn("divide-y", several && "max-h-96 overflow-y-auto")}>
+        {e.items.map((x, i) => {
+          const row = (a: PlaybookAnswer, title: string, text: string) => {
+            const on = (x.answer ?? picked[i]) === a, choose = several && !x.answer;
+            const body = <><span className="block text-xs text-muted-foreground">{title}</span><span className="block break-words">{text}</span></>;
+            const look = cn("rounded-lg border px-3 py-2 text-left", on ? "border-brand-500 bg-accent" : "bg-background", x.answer && !on && "opacity-60");
+            return choose ? <button type="button" role="radio" aria-checked={on} disabled={disabled} onClick={() => setPicked((p) => ({ ...p, [i]: a }))} className={cn(look, !on && "hover:bg-muted")}>{body}</button> : <div className={look}>{body}</div>;
+          };
+          return (
+            <li key={i} className="px-4 py-3">
+              {several && <p className="mb-1.5 font-medium">{x.label}</p>}
+              <div className="grid gap-2 sm:grid-cols-2" role={several && !x.answer ? "radiogroup" : undefined} aria-label={several ? x.label : undefined}>{row("playbook", "Your playbook", x.playbook_says)}{row("new", "New", x.new_says)}</div>
+              {x.answer && <p className="mt-2 text-xs text-muted-foreground">{ANSWERED[x.answer]}</p>}
+            </li>
+          );
+        })}
+      </ul>
+      {open.length > 0 && (
+        <div className="space-y-2.5 border-t px-4 py-3">
+          <div className="flex flex-wrap gap-2">
+            {several && <Button size="sm" disabled={disabled || !ready} onClick={() => onAnswer(e.items.map((x, i) => (x.answer ? null : picked[i] ?? null)))}>Save my choices</Button>}
+            <Button size="sm" variant={several ? "outline" : "default"} disabled={disabled} onClick={() => all("new")}>{several ? "Use all new" : "Use the new one"}</Button>
+            <Button size="sm" variant="outline" disabled={disabled} onClick={() => all("playbook")}>{several ? "Keep the playbook for all" : "Keep the playbook"}</Button>
+          </div>
+          {edits.length > 0 && (
+            <div className="text-xs text-muted-foreground">
+              <button type="button" onClick={() => setPlaces(!places)} aria-expanded={places} className="inline-flex items-center gap-1 hover:text-foreground">What changes in the playbook<ChevronDown className={cn("h-3.5 w-3.5 transition-transform", places && "rotate-180")} /></button>
+              {places && <ul className="mt-1.5 max-h-56 space-y-2 overflow-y-auto">{edits.map((p, i) => <li key={i} className="break-words">{p.from && <span className="block line-through">{p.from}</span>}{p.to ? <span className="block text-foreground">{p.to}</span> : <span className="block">(taken out)</span>}</li>)}</ul>}
+            </div>
+          )}
+        </div>
       )}
     </div>
   );

@@ -10,15 +10,19 @@ export type Line = { label: string; text: string };
 export type SavedEvent = { type: "saved"; change_id: string | null; lines: Line[]; live: Live; undone?: boolean };
 export type ConfirmEvent = { type: "confirm"; lines: Line[]; answer?: "yes" | "no" };
 export type SuggestionsEvent = { type: "suggestions"; source: string; items: Array<{ label: string; text: string; added?: boolean }> };
+export type PlaybookAnswer = "new" | "playbook";
+/** A new detail that says something else than the sales playbook: the owner chooses. "replaced": asked again later. */
+export type PlaybookItem = { label: string; playbook_says: string; new_says: string; places: Array<{ from: string; to: string }>; answer?: PlaybookAnswer | "replaced" };
+export type PlaybookChoiceEvent = { type: "playbook_choice"; items: PlaybookItem[] };
 export type DoneInfo = { summary: string; defaults_applied: string[]; recommended_next: string[] };
-export type ChatEvent = SavedEvent | ConfirmEvent | SuggestionsEvent | { type: "why"; text: string } | ({ type: "done" } & DoneInfo) | { type: "blueprint_patch"; path: string };
+export type ChatEvent = SavedEvent | ConfirmEvent | PlaybookChoiceEvent | SuggestionsEvent | { type: "why"; text: string } | ({ type: "done" } & DoneInfo) | { type: "blueprint_patch"; path: string };
 export type ChatMessage = {
   id: string; role: "user" | "assistant"; content: string; suggestions?: string[]; questionIndex?: number | null; refused?: boolean;
   attachments?: Array<{ id: string; filename: string }>; events: ChatEvent[]; /** Saved on the server under this id. */ stored?: boolean;
 };
 export type Readiness = { score: number; setup: Setup | null; questions_asked: number; max_questions: number; completed: boolean };
 type Reply = { text: string; question: { text: string; suggestions: string[]; index: number | null } | null; refused: boolean; events: ChatEvent[] };
-type Outgoing = { message: string | null; attachments: Array<{ id: string; filename: string }>; failed?: string[]; confirm?: boolean };
+type Outgoing = { message: string | null; attachments: Array<{ id: string; filename: string }>; failed?: string[]; confirm?: boolean; choices?: { messageId: string; answers: Array<PlaybookAnswer | null> } };
 
 const EMPTY: Reply = { text: "", question: null, refused: false, events: [] };
 const RETRY_EVERY = 30_000, RETRIES = 10;
@@ -125,6 +129,7 @@ export function useOrchestrator(agentId: string, mode: OrchestratorMode, o: { sk
         body: JSON.stringify({
           agent_id: agentId, session_id: sessionId.current ?? undefined, mode, ...(skillKey ? { skill_key: skillKey } : {}), message: out.message,
           attachment_ids: out.attachments.map((a) => a.id), ...(out.failed?.length ? { failed_files: out.failed.slice(0, 5) } : {}), ...(out.confirm === undefined ? {} : { confirm_change: out.confirm }),
+          ...(out.choices ? { playbook_choices: out.choices.answers, playbook_message_id: out.choices.messageId } : {}),
         }),
       });
       if (!res.ok || !res.body) throw new Error((await res.json().catch(() => null))?.error?.message ?? "Couldn't reach the assistant. Please try again.");
@@ -133,7 +138,7 @@ export function useOrchestrator(agentId: string, mode: OrchestratorMode, o: { sk
           case "token": show({ ...reply, text: reply.text + data.text }); break;
           case "question": show({ ...reply, question: data, events: data.why ? [...reply.events, { type: "why", text: data.why }] : reply.events }); break;
           case "refused": show({ ...reply, refused: true, text: data.text }); break;
-          case "saved": case "confirm": case "suggestions": show({ ...reply, events: [...reply.events, { ...data, type: event }] }); break;
+          case "saved": case "confirm": case "suggestions": case "playbook_choice": show({ ...reply, events: [...reply.events, { ...data, type: event }] }); break;
           case "done": show({ ...reply, events: [...reply.events, { ...data, type: "done" }] }); void qc.invalidateQueries({ queryKey: ["agents"] }); break;
           case "blueprint_patch":
             setPatchedPaths((p) => ({ ...p, [String(data.path)]: Date.now() }));
@@ -141,6 +146,7 @@ export function useOrchestrator(agentId: string, mode: OrchestratorMode, o: { sk
             if (String(data.path).startsWith("calling.")) qc.removeQueries({ queryKey: ["channel-configs", agentId] });
             refresh();
             break;
+          case "playbook_answers": patchEvent((e, m) => e.type === "playbook_choice" && m.id === data.message_id, (e) => ({ ...e, items: e.items.map((x: PlaybookItem, i: number) => ({ ...x, answer: data.answers[i] ?? undefined })) })); break;
           case "live": patchEvent((e) => e.type === "saved" && e.change_id === data.change_id, (e) => ({ ...e, live: data.live })); break;
           case "ai_unavailable": down = true; break;
           case "readiness": setReadiness(data); if (data.setup) setSetup(qc, agentId, data.setup); close(data.message_id ?? null); busy.current = false; break; // the owner can already answer
@@ -175,6 +181,17 @@ export function useOrchestrator(agentId: string, mode: OrchestratorMode, o: { sk
     setMessages((l) => [...l, { id: `u-${Date.now()}`, role: "user", content: yes ? "Yes, change it" : "No, keep it", events: [] }]);
     void run({ message: null, attachments: [], confirm: yes });
   }, [run, patchEvent]);
+  /** The buttons under "Your playbook says something else": one answer for each line (null: not answered now). */
+  const answerPlaybook = useCallback((m: ChatMessage, answers: Array<PlaybookAnswer | null>) => {
+    const e = eventOf(m, "playbook_choice");
+    if (busy.current || !e) return;
+    patchEvent((x) => x === e, (x) => ({ ...x, items: x.items.map((it: PlaybookItem, i: number) => (it.answer || !answers[i] ? it : { ...it, answer: answers[i] })) }));
+    const of = (a: PlaybookAnswer) => e.items.flatMap((x, i) => (!x.answer && answers[i] === a ? [x.label] : [])), use = of("new"), keep = of("playbook");
+    // The same words the server saves (choiceText in setup-chat.ts).
+    const content = !keep.length ? "Use the new one" : !use.length ? "Keep the playbook" : `Use the new one for: ${use.join(", ")}. Keep the playbook for: ${keep.join(", ")}.`;
+    setMessages((l) => [...l, { id: `u-${Date.now()}`, role: "user", content, events: [] }]);
+    void run({ message: null, attachments: [], choices: { messageId: m.id, answers } });
+  }, [run, patchEvent]);
   const retry = useCallback(() => { tries.current = 0; const out = aiDown ? null : again.current; again.current = null; void run(out ?? { message: null, attachments: [] }); }, [run, aiDown]);
 
   useEffect(() => {
@@ -184,6 +201,6 @@ export function useOrchestrator(agentId: string, mode: OrchestratorMode, o: { sk
   }, [loadingHistory, autoStart, messages.length, run]);
 
   const done = useMemo(() => (streaming ? null : eventOf(lastAssistant(messages), "done") ?? null), [messages, streaming]);
-  return { messages, loadingHistory, streaming, stream, readiness, done, error, aiDown, patchedPaths, send, answerLocked, retry, patchEvent };
+  return { messages, loadingHistory, streaming, stream, readiness, done, error, aiDown, patchedPaths, send, answerLocked, answerPlaybook, retry, patchEvent };
 }
 export type Orchestrator = ReturnType<typeof useOrchestrator>;

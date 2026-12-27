@@ -18,7 +18,7 @@ export function fakeDb(tables: Tables, rpc: Record<string, (args: any) => unknow
           const keys = conflict.split(",");
           const old = op === "upsert" ? rows().find((r) => keys.every((k) => r[k] !== undefined && r[k] === v[k])) : undefined;
           if (old) return Object.assign(old, v);
-          const row = { id: `id-${++ids}`, created_at: new Date().toISOString(), ...v };
+          const row = { id: `id-${++ids}`, created_at: new Date().toISOString(), ...(table === "catalog_items" || table === "faqs" ? { active: true, in_calling: true, in_messaging: true } : {}), ...v };
           rows().push(row);
           return row;
         });

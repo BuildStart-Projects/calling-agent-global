@@ -47,7 +47,7 @@ export async function runMessagingTurn(p: {
   const ctx = await loadCompileContext(db, agent.id);
   const prompt = cfg?.compiled_prompt ?? (await compileMessaging(db, ctx)).prompt;
   const kb = knowledgeBlocks(ctx, "messaging", 40_000);
-  const tz = ctx.bookingSettings?.timezone ?? ctx.workspace.timezone ?? "UTC";
+  const tz = ctx.bookingSettings?.timezone ?? ctx.blueprint.business?.timezone ?? ctx.workspace.timezone ?? "UTC";
   const now = new Intl.DateTimeFormat("en-GB", { dateStyle: "full", timeStyle: "short", timeZone: tz }).format(new Date());
 
   const contactCard = [

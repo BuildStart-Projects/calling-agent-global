@@ -9,7 +9,7 @@ import { skillByKey } from "./skills/registry.ts";
 
 export type Target = "field" | "item" | "faq" | "booking_hours" | "day_off" | "booking_rules" | "handoff_phone" | "channel" | "skill_setting";
 /** value null = remove. `key` is empty for a new item or question. */
-export type ChangeInput = { target: Target; key?: string | null; value: unknown };
+export type ChangeInput = { target: Target; key?: string | null; value: unknown; /** With sales.next_step: how it works was given too, so what is saved about that stays. */ with_how?: boolean };
 export type Change = { target: string; key: string; label: string; text: string; before: unknown; after: unknown; meta?: unknown };
 export type LockedChange = { input: ChangeInput; label: string; text: string };
 export type Source = "user" | "ai" | "document";
@@ -67,7 +67,7 @@ const RULES: Record<string, [label: string, schema: ZodTypeAny]> = {
   slot_interval_minutes: ["A time every", z.union([z.literal(15), z.literal(30), z.literal(60)])], buffer_minutes: ["Gap between bookings", z.number().int().min(0).max(240)],
   capacity: ["Customers at the same time", z.number().int().min(1).max(100)], min_notice_minutes: ["Shortest notice", z.number().int().min(0).max(10080)],
   max_days_ahead: ["How far ahead", z.number().int().min(1).max(365)], auto_confirm: ["Confirm bookings by themselves", z.boolean()],
-  auto_confirm_calls: ["Confirmation calls", z.boolean()],
+  auto_confirm_calls: ["Confirmation calls", z.boolean()], timezone: ["Booking time zone", timezone],
 };
 const text = (max: number) => clean(max).nullable();
 const CHANNEL: Record<string, [label: string, schema: ZodTypeAny]> = {
@@ -76,6 +76,7 @@ const CHANNEL: Record<string, [label: string, schema: ZodTypeAny]> = {
   "calling.missed_call_message": ["Missed call message", text(600)], "calling.callback_greeting": ["Greeting when calling back", text(600)], "calling.off_topic_reply": ["Reply to unrelated questions", text(600)],
   "calling.custom_instructions": ["Extra instructions", text(4000)],
   "messaging.welcome_message": ["Welcome message", text(600)], "messaging.emoji_level": ["Emojis", z.enum(["none", "light", "expressive"])], "messaging.synced_from_calling": ["Same language and style as calls", z.boolean()],
+  "messaging.persona_style": ["Speaking style on WhatsApp", z.enum(["friendly", "professional", "energetic", "reassuring"])],
 };
 
 // ───────────────────────────── Showing a change in words ─────────────────────────────
@@ -303,8 +304,42 @@ export async function applyChanges(db: SupabaseClient, agentId: string, inputs: 
     if (onlyCheck) { changes.push({ target: t.input.target, key: t.key, label: t.kind.label(t.key, t.next ?? t.was.value), text: t.kind.text(t.key, t.was.value, t.next), before: t.was.value, after: t.next }); continue; }
     const r = await t.kind.write(t.key, t.value, who);
     changes.push({ target: t.input.target, key: r.key, label: t.kind.label(r.key, r.after ?? t.was.value), text: t.kind.text(r.key, t.was.value, r.after), before: t.was.value, after: r.after, ...(t.was.meta !== undefined ? { meta: t.was.meta } : {}) });
+    if (t.input.target === "field") changes.push(...await follow(db, k, agentId, t.key, t.was.value, r.after, t.input.with_how || inputs.some((i) => i.key === "sales.next_step_how")));
   }
   return { changes, locked };
+}
+
+/** Values kept in a second place, which is the one she uses: the currency of every price, and the time zone of bookings. */
+async function follow(db: SupabaseClient, k: Record<Target, Kind>, agentId: string, key: string, before: unknown, after: unknown, withHow: boolean): Promise<Change[]> {
+  if (key === "sales.next_step" && before && !withHow) { // "Come to the salon" doesn't explain another next step
+    const how = "sales.next_step_how", was = await k.field.read(how);
+    if (!was.value) return [];
+    await k.field.write(how, null, "ai");
+    return [{ target: "field", key: how, label: k.field.label(how, null), text: k.field.text(how, was.value, null), before: was.value, after: null, meta: was.meta ?? null }];
+  }
+  if (!after) return [];
+  if (key === "business.timezone") {
+    const { data: b } = await db.from("booking_settings").select("timezone").eq("agent_id", agentId).maybeSingle();
+    if (!b || b.timezone === after) return [];
+    await k.booking_rules.write("timezone", after, "ai");
+    return [{ target: "booking_rules", key: "timezone", label: k.booking_rules.label("timezone", after), text: k.booking_rules.text("timezone", b.timezone, after), before: b.timezone, after }];
+  }
+  if (key !== "business.currency") return [];
+  // Like the form: the amounts stay, also of locked prices, and prices in some other currency on purpose are left alone.
+  let old = before as string | null;
+  if (!old) {
+    const { data: a } = await db.from("agents").select("workspace_id").eq("id", agentId).single();
+    old = (await db.from("workspaces").select("currency").eq("id", a?.workspace_id).maybeSingle()).data?.currency ?? null;
+  }
+  const { data: items } = await db.from("catalog_items").select("*").eq("agent_id", agentId), out: Change[] = [];
+  for (const i of (items ?? []) as any[]) {
+    if (i.currency === after || (i.currency && i.currency !== old)) continue;
+    const { error } = await db.from("catalog_items").update({ currency: after }).eq("agent_id", agentId).eq("id", i.id);
+    if (error) throw new HttpError(500, "save_failed", "Couldn't save. Please try again.");
+    const was = pick(i, ITEM_KEEP), now = { ...was, currency: after };
+    if (i.price_minor != null) out.push({ target: "item", key: i.id, label: i.name, text: itemText(was, now), before: was, after: now });
+  }
+  return out;
 }
 
 /** One line for the history: "Colour: price 8,000 → 9,000 LKR" or "3 changes: Colour, Haircut, Address". */
@@ -342,10 +377,13 @@ export type Conflict = { label: string; text: string };
 /** Puts the values from before back. If one was changed again since, nothing is changed and the owner is asked first. */
 export async function revertChanges(db: SupabaseClient, agentId: string, changes: Change[], force = false): Promise<{ changes: Change[]; conflicts: Conflict[] }> {
   const k = kinds(db, agentId), todo: Array<{ c: Change; kind: Kind; now: any; meta: unknown }> = [], conflicts: Conflict[] = [];
+  /** The same thing changed twice in one go: the earlier change is compared with what the later one started from. */
+  const reached = new Map<string, any>();
   for (const c of [...changes].reverse()) {
     const kind = k[c.target as Target];
     if (!kind) continue;
-    const now = await kind.read(c.key);
+    const id = `${c.target}:${c.key}`, read = await kind.read(c.key), now = reached.has(id) ? { ...read, value: reached.get(id) } : read;
+    reached.set(id, c.before);
     if (same(now.value, c.before)) continue;
     if (!same(now.value, c.after)) conflicts.push({ label: c.label, text: kind.text(c.key, now.value, c.before) });
     todo.push({ c, kind, now: now.value, meta: now.meta });

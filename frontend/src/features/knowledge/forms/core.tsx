@@ -139,11 +139,14 @@ export function PaymentsForm({ k, onClose }: FormProps) {
 const TONES: Array<[string, string]> = [["friendly", "Friendly"], ["professional", "Professional"], ["energetic", "Energetic"], ["reassuring", "Reassuring"]];
 export function NotesForm({ k, onClose }: FormProps) {
   const b = k.blueprint, { save, saving } = useChanges(k.agent.id);
-  const [notes, setNotes] = useState(b.notes ?? ""), [reply, setReply] = useState(b.response_time ?? ""), [urgent, setUrgent] = useState(b.emergency_rule ?? ""), [tone, setTone] = useState(b.tone ?? "friendly");
+  const [notes, setNotes] = useState(b.notes ?? ""), [reply, setReply] = useState(b.response_time ?? ""), [urgent, setUrgent] = useState(b.emergency_rule ?? ""), [tone, setTone] = useState<string | null>(null);
+  // How she speaks is the same choice as on the Voice page.
+  const { data: cfg } = useChannelConfigs(k.agent.id, true), style = cfg?.calling?.persona_style, chat = cfg?.messaging;
   const submit = async () => {
     const all: Array<[string, string, string | undefined]> = [["notes", notes, b.notes], ["response_time", reply, b.response_time], ["emergency_rule", urgent, b.emergency_rule]];
     const changes = all.filter(([, v, was]) => v.trim() !== (was ?? "")).map(([key, v]) => field(key, v.trim()));
-    if (tone !== (b.tone ?? "friendly")) changes.push(field("tone", tone));
+    if (tone && tone !== style) changes.push({ target: "channel", key: "calling.persona_style", value: tone });
+    if (tone && chat && !chat.synced_from_calling && tone !== chat.persona_style) changes.push({ target: "channel", key: "messaging.persona_style", value: tone });
     if (await save(changes)) onClose();
   };
   return (
@@ -151,7 +154,7 @@ export function NotesForm({ k, onClose }: FormProps) {
       <TextField id="n-notes" label="Anything else she should know" value={notes} onChange={setNotes} rows={6} placeholder="We are next to the central bus stand. Please don't promise same-day service." />
       <TextField id="n-reply" label="How fast does your team reply?" value={reply} onChange={setReply} placeholder="Within one working day" />
       <TextField id="n-urgent" label="What should she do in an emergency?" value={urgent} onChange={setUrgent} rows={2} placeholder="Tell them to call 1990 first." />
-      <div className="space-y-2"><Label>Tone</Label><div><Choice options={TONES} value={tone} onChange={(v) => setTone(v)} /></div></div>
+      <div className="space-y-2"><Label>Speaking style</Label><div>{style ? <Choice options={TONES} value={tone ?? style} onChange={(v) => setTone(v)} /> : <Skeleton className="h-9 w-72 max-w-full rounded-lg" />}</div></div>
     </FormBody>
   );
 }

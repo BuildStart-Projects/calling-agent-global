@@ -131,7 +131,8 @@ export function cardOfPath(path: string): CardId {
     case "booking_hours": return "booking_hours";
     case "day_off": return "days_off";
     case "booking_rules": return "booking_rules";
-    case "messaging": return "whatsapp";
+    case "calling": return "notes"; // the speaking style
+    case "messaging": return second === "persona_style" ? "notes" : "whatsapp";
     case "policies": return second === "delivery" || second === "pickup" ? "delivery" : second?.startsWith("payment") ? "payments" : "policies";
     case "business": return "business";
     default: return "notes";

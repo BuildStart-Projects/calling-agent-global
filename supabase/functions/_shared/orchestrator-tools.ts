@@ -1,11 +1,14 @@
 // Orchestrator tools: declarations (Gemini functionDeclarations) + validated executors.
 import { z } from "npm:zod@3.25.76";
 import type { SupabaseClient } from "npm:@supabase/supabase-js@2";
-import { applyChanges, FIELDS, writeField, type Change, type ChangeInput, type LockedChange } from "./agent-changes.ts";
+import { applyChanges, FIELDS, matchExisting, writeField, type Change, type ChangeInput, type LockedChange } from "./agent-changes.ts";
 import { SKILLS } from "./skills/registry.ts";
 import { cleanPlaybook, type SalesPlaybook } from "./skills/sales/playbook.ts";
 import { amount, currencyCode, digestChanges, FILE_PARTS, sameName, type Digest } from "./file-reading.ts";
-import { Provenance } from "./provenance.ts";
+import { checkPlaybook, editPlaybook as changePlaybook, factsOf, NO_ROOM, playbookDoc, PlaybookFull, reachesCalls, type Conflict, type Fact, type PlaybookEdit } from "./playbook-check.ts";
+import type { Usage } from "./llm.ts";
+import { numbersIn, Provenance, unknownNumbers } from "./provenance.ts";
+export { unknownNumbers };
 
 const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
 const DAYS = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"] as const;
@@ -31,7 +34,7 @@ export const ORCHESTRATOR_TOOLS: Record<string, ToolSpec> = {
           properties: {
             name: str("Business name"), industry: str("Short industry, e.g. 'hair salon'"), description: str("One or two sentences about the business"),
             address: str("Street address if given"), service_area: str("Areas served"), website: str("Website URL if given"),
-            timezone: str("IANA timezone if the location clearly implies one"), currency: str("ISO 4217 code if stated"),
+            timezone: str("IANA timezone if the location clearly implies one"), currency: str("ISO 4217 code if stated. All prices in the old currency get it too; the amounts stay"),
           },
         },
         hours: hoursSchema,
@@ -48,8 +51,7 @@ export const ORCHESTRATOR_TOOLS: Record<string, ToolSpec> = {
         },
         collect_fields: { type: "array", items: { type: "string" }, description: "Details to collect from customers besides name and phone, e.g. address, problem_description, preferred_staff. The whole new list" },
         collect_for: str("Only when those details are for one helping skill: booking or order"),
-        goal: { type: "string", enum: ["appointment", "book_visit", "quote", "callback", "order"] },
-        tone: { type: "string", enum: ["friendly", "professional", "energetic", "reassuring"] },
+        speaking_style: { type: "string", enum: ["friendly", "professional", "energetic", "reassuring"], description: "How she speaks, on calls and in chats" },
         notes: str("Other things the owner wants the agents to know"),
         response_time: str("How fast the team usually replies, e.g. 'within 2 hours'"),
         emergency_rule: str("What she does in an emergency"),
@@ -73,12 +75,13 @@ export const ORCHESTRATOR_TOOLS: Record<string, ToolSpec> = {
               kind: { type: "string", enum: ["service", "product"] },
               description: str("What is included, per month or per person, a normal price beside an offer"),
               price: { type: "number", description: "What the customer pays now, exactly as stated" },
-              price_from: { type: "boolean", description: "True if the owner said 'from'/'starting at'" },
+              price_from: { type: "boolean", description: "True if the owner said 'from'/'starting at'. Also alone, for a price that is already there" },
               currency: str("ISO currency if different from the workspace currency"),
               duration_minutes: { type: "integer", description: "How long one appointment takes. Never the call minutes or hours a package includes (that is description). 0 removes it" },
               can_book: { type: "boolean", description: "Only if the owner says so" },
               can_order: { type: "boolean", description: "Only if the owner says so" },
-              remove: { type: "boolean" },
+              clear: { type: "array", items: { type: "string", enum: ["price", "description", "duration"] }, description: "What to empty on an existing item, when the owner wants it gone" },
+              remove: { type: "boolean", description: "The whole item goes away" },
             },
           },
         },
@@ -116,13 +119,13 @@ export const ORCHESTRATOR_TOOLS: Record<string, ToolSpec> = {
   },
   set_discount: {
     name: "set_discount",
-    description: "Save the largest discount she may give and when. Only what the owner stated. Without one she never gives a discount.",
+    description: "Save the largest discount she may give and when. Only what the owner stated. Without one she never gives a discount. If there is one already, send only what changes.",
     parameters: {
       type: "object",
       properties: {
         type: { type: "string", enum: ["percent", "amount"], description: "percent of the price, or an amount per item" },
         value: { type: "number", description: "e.g. 5 for 5%, or the amount in major units" },
-        when: { type: "array", items: { type: "string", enum: ["paid_in_full", "min_qty"] }, description: "All conditions the owner named; empty when it's whenever the customer asks" },
+        when: { type: "array", items: { type: "string", enum: ["paid_in_full", "min_qty"] }, description: "All conditions the owner named; [] when it's whenever the customer asks" },
         min_qty: { type: "integer", description: "With min_qty: how many they must buy" },
         refuse_line: str("What to say when they push for more, if the owner gave words for it"),
         remove: { type: "boolean", description: "True: no discounts any more" },
@@ -144,6 +147,7 @@ export const ORCHESTRATOR_TOOLS: Record<string, ToolSpec> = {
         missed_call_message: str("WhatsApp message after a missed call"),
         off_topic_reply: str("Her answer on calls to questions that have nothing to do with the business"),
         emoji_level: { type: "string", enum: ["none", "light", "expressive"] },
+        reset: { type: "array", items: { type: "string", enum: ["welcome_message", "missed_call_message", "off_topic_reply"] }, description: "The owner's own text goes away and it is written automatically again" },
       },
     },
   },
@@ -179,7 +183,7 @@ export const ORCHESTRATOR_TOOLS: Record<string, ToolSpec> = {
   },
   edit_sales_playbook: {
     name: "edit_sales_playbook",
-    description: "Add to or remove from the sales playbook that is already there. For the owner's first answers about customers use save_sales_notes.",
+    description: "Add to or remove from the sales playbook that is already there, when the owner talks about the playbook or how she should sell. To an uploaded playbook file you can only add. For a changed fact (a price, hours, the next step, who buys) use its own action; the playbook follows by itself.",
     parameters: {
       type: "object",
       properties: {
@@ -202,6 +206,7 @@ export const ORCHESTRATOR_TOOLS: Record<string, ToolSpec> = {
         greeting: str("What she says first when she answers a customer's call. This is the one meant by 'the greeting'"),
         callback_greeting: str("What she says first when she calls a customer back; only when the owner says that it is for calling back"),
         from_playbook: { type: "boolean", description: "True: a line copied from the owner's playbook, word for word. False: the owner wants new words" },
+        reset: { type: "array", items: { type: "string", enum: ["greeting", "callback_greeting"] }, description: "The owner's own text goes away and it is written automatically again" },
       },
     },
   },
@@ -247,6 +252,7 @@ const catalogItem = z.object({
   currency: z.unknown().transform((c) => currencyCode(c) ?? undefined),
   duration_minutes: number.pipe(z.number().int().min(0).max(1440).optional()).catch(undefined),
   can_book: z.boolean().optional().catch(undefined), can_order: z.boolean().optional().catch(undefined),
+  clear: z.array(z.enum(["price", "description", "duration"])).optional().catch(undefined),
   remove: z.boolean().optional().catch(undefined),
 });
 
@@ -273,12 +279,20 @@ export type ToolContext = {
   helper?: string | null;
   /** The owner's uploaded playbook, when they just mentioned it, and what they wrote. */
   playbook?: { text: string; said: string } | null;
+  /** Texts the assistant saw only the beginning of ("item:s3", "faq:Do you have parking?"), whole; and those it has been given since. */
+  cut?: Map<string, string>;
+  shown?: Set<string>;
+  /** She follows a playbook: changes wait here until they are compared with it (settle). */
+  compare?: { model: string; said: string; held: Held[]; conflicts: Conflict[]; question: string; usage: Usage } | null;
   emit: (e: ToolEvent) => void;
   /** Collected during the turn. */
   changes: Change[];
   locked: LockedChange[];
   suggestions: Suggestion[];
 };
+
+/** A change that is checked but not written yet. */
+type Held = { input: ChangeInput | null; source: "ai" | "document"; locks: "ask" | "skip"; suggest?: boolean; facts: Fact[]; label: string; text: string };
 
 type Result = Record<string, unknown>;
 /** Actions that aren't about saving something. */
@@ -326,13 +340,24 @@ const pathOf = (c: { target: string; key: string }) => {
   }
 };
 
-type Saved = { saved: string[]; suggested: string[]; locked: string[]; invalid: string[] };
+type Saved = { saved: string[]; suggested: string[]; locked: string[]; invalid: string[]; same?: number };
 /** Saves what the assistant found. One wrong value doesn't stop the others. */
 async function save(inputs: ChangeInput[], ctx: ToolContext, source: "ai" | "document" = "ai", locks: "ask" | "skip" = "ask"): Promise<Saved> {
   const out: Saved = { saved: [], suggested: [], locked: [], invalid: [] };
   for (const input of inputs) {
     try {
-      const r = await applyChanges(ctx.db, ctx.agentId, [input], source);
+      const wait = ctx.compare, r = await applyChanges(ctx.db, ctx.agentId, [input], source, false, Boolean(wait));
+      if (!r.changes.length && !r.locked.length) out.same = (out.same ?? 0) + 1;
+      if (wait) {
+        for (const c of r.changes) { wait.held.push({ input, source, locks, facts: factsOf(input, c.before, c.after, c.label), label: c.label, text: c.text }); out.saved.push(c.text); }
+        // A value the owner set by hand: compared too, because "which one is right?" also answers "may I change it?".
+        for (const l of r.locked) {
+          const c = (await applyChanges(ctx.db, ctx.agentId, [l.input], source, true, true)).changes[0];
+          if (c && locks === "ask") wait.held.push({ input: l.input, source, locks, facts: factsOf(l.input, c.before, c.after, c.label), label: l.label, text: l.text });
+          out.locked.push(l.label);
+        }
+        continue;
+      }
       for (const c of r.changes) { ctx.changes.push(c); out.saved.push(c.text); ctx.emit({ type: "blueprint_patch", path: pathOf(c), source }); }
       for (const l of r.locked) { if (locks === "ask") ctx.locked.push(l); out.locked.push(l.label); }
     } catch (e) {
@@ -347,7 +372,11 @@ async function suggest(inputs: ChangeInput[], ctx: ToolContext): Promise<string[
   const out: string[] = [];
   for (const input of inputs) {
     try {
-      for (const c of (await applyChanges(ctx.db, ctx.agentId, [input], "document", false, true)).changes) { ctx.suggestions.push({ input, label: c.label, text: c.text }); out.push(c.text); }
+      for (const c of (await applyChanges(ctx.db, ctx.agentId, [input], "document", false, true)).changes) {
+        if (ctx.compare) ctx.compare.held.push({ input, source: "document", locks: "skip", suggest: true, facts: factsOf(input, c.before, c.after, c.label), label: c.label, text: c.text });
+        else ctx.suggestions.push({ input, label: c.label, text: c.text });
+        out.push(c.text);
+      }
     } catch (e) { if ((e as { status?: number }).status !== 400) throw e; }
   }
   return out;
@@ -359,8 +388,88 @@ const report = (r: Saved, rejected: string[] = []): Result => ({
   ...(r.suggested.length ? { owner_must_check_first: some(r.suggested) } : {}),
   ...(r.locked.length ? { locked_owner_is_asked_to_confirm: r.locked } : {}),
   ...(r.invalid.length ? { error: r.invalid.join(" ") } : {}),
+  ...(r.same && !r.saved.length && !r.locked.length && !r.suggested.length ? { nothing_changed: "It is already so." } : {}),
   rejected_not_from_owner: rejected,
 });
+
+/** A value of this turn that isn't written yet, for a second action about the same thing. */
+const waiting = (ctx: ToolContext, target: string, key = "") => ctx.compare?.held.findLast((h) => h.input?.target === target && (h.input.key ?? "") === key)?.input?.value;
+
+/** The parts of a change that stay when others are asked about. Null: nothing is left. */
+function without(input: ChangeInput, asked: ChangeInput[]): ChangeInput | null {
+  if (!asked.length) return input;
+  if (asked.includes(input) || input.target !== "item") return null;
+  const gone = new Set(asked.flatMap((a) => Object.keys(a.value as object))), rest = Object.entries(input.value as object).filter(([k]) => !gone.has(k));
+  return rest.length ? { ...input, value: Object.fromEntries(rest) } : null;
+}
+
+/** Two questions about the same thing: the same field, or the same part of the same item. */
+export const sameConflict = (x: Conflict, y: Conflict) => x.label === y.label && x.input?.target === y.input?.target && (x.input?.key ?? null) === (y.input?.key ?? null)
+  && (x.input?.target !== "item" || Object.keys((x.input.value ?? {}) as object).some((k) => Object.hasOwn((y.input!.value ?? {}) as object, k)) || !x.input.value || !y.input!.value);
+
+/** Compares what is waiting with the playbook she follows and saves it. What says something else than the playbook isn't
+ *  saved: the owner is asked. Returns what the assistant must know about it. */
+export async function settle(ctx: ToolContext): Promise<Result | null> {
+  const c = ctx.compare;
+  if (!c?.held.length) return null;
+  const held = c.held.splice(0), facts = held.flatMap((h, at) => h.facts.map((f) => ({ ...f, at })));
+  const read = async () => (await ctx.db.from("agent_blueprints").select("data").eq("agent_id", ctx.agentId).single()).data?.data ?? {};
+  const doc = playbookDoc(await read()), problems: string[] = [];
+  const found = doc && facts.length ? await checkPlaybook({ db: ctx.db, model: c.model, doc, facts, said: c.said, provenance: ctx.provenance }) : null;
+  if (found) {
+    c.usage = { input_tokens: c.usage.input_tokens + found.usage.input_tokens, output_tokens: c.usage.output_tokens + found.usage.output_tokens, estimated: c.usage.estimated || found.usage.estimated };
+    // Sent again in a correction round: asked once, with the newer value.
+    for (const { fact: _f, ...x } of found.conflicts) { const i = c.conflicts.findIndex((y) => sameConflict(x, y)); if (i >= 0) c.conflicts[i] = x; else c.conflicts.push(x); }
+    if (found.conflicts.length) c.question = found.question || c.question;
+  }
+  for (const [at, h] of held.entries()) {
+    const own = (list?: Array<{ fact: number }>) => (list ?? []).filter((x) => facts[x.fact]!.at === at), adds = own(found?.adds) as Array<{ fact: number; edits: PlaybookEdit[] }>;
+    if (!h.input && own(found?.conflicts).length) continue;
+    const input = h.input && without(h.input, own(found?.conflicts).map((x) => facts[x.fact]!.input!));
+    if (h.input && !input) continue;
+    if (h.suggest) { ctx.suggestions.push({ input: input!, label: h.label, text: h.text }); continue; }
+    if (adds.length) {
+      try { ctx.changes.push(await savePlaybook(ctx.db, ctx.agentId, adds.flatMap((a) => a.edits))); ctx.emit({ type: "blueprint_patch", path: "sales_playbook", source: "ai" }); }
+      catch (e) { if (!(e instanceof PlaybookFull)) throw e; problems.push(`${h.text}: not saved. ${e.message}`); continue; }
+    }
+    if (!input) { if (!adds.length) problems.push(`${h.text}: the playbook says this already.`); continue; }
+    try {
+      const r = await applyChanges(ctx.db, ctx.agentId, await matchExisting(ctx.db, ctx.agentId, [input]), h.source);
+      for (const x of r.changes) { ctx.changes.push(x); ctx.emit({ type: "blueprint_patch", path: pathOf(x), source: h.source }); }
+      if (h.locks === "ask") ctx.locked.push(...r.locked);
+    } catch (e) { if ((e as { status?: number }).status !== 400) throw e; problems.push((e as Error).message); }
+  }
+  if (!problems.length && !found?.conflicts.length) return null;
+  return { ok: !problems.length, ...(problems.length ? { error: problems.join(" ") } : {}), ...(found?.conflicts.length ? { not_saved_owner_is_asked_playbook_or_new: found.conflicts.map((x) => `${x.playbook_says} / ${x.new_says}`) } : {}) };
+}
+
+/** Writes edits into the playbook as it is now. */
+async function savePlaybook(db: SupabaseClient, agentId: string, edits: PlaybookEdit[]): Promise<Change> {
+  const { data } = await db.from("agent_blueprints").select("data").eq("agent_id", agentId).single(), doc = playbookDoc(data?.data ?? {});
+  if (!doc) throw new Error("There is no playbook.");
+  const { key, value, places } = changePlaybook(doc, edits);
+  const words = places.slice(0, 3).map((p) => (!p.from ? `added “${p.to}”` : p.to ? `“${p.from}” → “${p.to}”` : `removed “${p.from}”`)).join("; ");
+  return await writeField(db, agentId, key, value, "ai", `${key === "sales_playbook" ? "Sales playbook" : "Your playbook file"}: ${words}${places.length > 3 ? ` and ${places.length - 3} more places` : ""}`);
+}
+
+/** The owner chose the new details: they are saved, and the playbook says the same. All or nothing: false when the playbook
+ *  was changed meanwhile and the words aren't there any more. */
+export async function useNew(ctx: Pick<ToolContext, "db" | "agentId" | "changes" | "emit">, chosen: Conflict[]): Promise<boolean> {
+  const { data } = await ctx.db.from("agent_blueprints").select("data").eq("agent_id", ctx.agentId).single(), doc = playbookDoc(data?.data ?? {}), edits = chosen.flatMap((c) => c.edits);
+  if (!doc) return false;
+  try { changePlaybook(doc, edits); } catch { return false; }
+  for (const c of chosen) {
+    if (!c.input) continue;
+    try {
+      const inputs = await matchExisting(ctx.db, ctx.agentId, [c.input]), r = await applyChanges(ctx.db, ctx.agentId, inputs, "ai");
+      const agreed = r.locked.length ? (await applyChanges(ctx.db, ctx.agentId, r.locked.map((l) => l.input), "ai", true)).changes : [];
+      for (const x of [...r.changes, ...agreed]) { ctx.changes.push(x); ctx.emit({ type: "blueprint_patch", path: pathOf(x), source: "ai" }); }
+    } catch (e) { if (![400, 404].includes((e as { status?: number }).status ?? 0)) throw e; } // the item was removed meanwhile
+  }
+  ctx.changes.push(await savePlaybook(ctx.db, ctx.agentId, edits));
+  ctx.emit({ type: "blueprint_patch", path: "sales_playbook", source: "ai" });
+  return true;
+}
 
 /** Days that aren't mentioned stay as they are, unless (nearly) the whole week was given. */
 export function mergeWeek<T>(now: Record<string, T[]>, next: Record<string, T[] | undefined>): Record<string, T[]> {
@@ -397,10 +506,17 @@ function fieldsOf(patch: Record<string, unknown>, prefix = ""): ChangeInput[] {
 }
 
 async function updateBlueprint(args: Record<string, unknown>, ctx: ToolContext): Promise<Result> {
-  const { clear, collect_for, ...patch } = structuredClone(args), rejected: string[] = [], more: ChangeInput[] = [];
+  // "tone" and "goal" were stored apart and never used on calls: how she speaks is a voice setting.
+  const { clear, collect_for, tone, goal: _goal, speaking_style, ...patch } = structuredClone(args), rejected: string[] = [], more: ChangeInput[] = [], style = speaking_style ?? tone;
+  if (style) {
+    more.push({ target: "channel", key: "calling.persona_style", value: style });
+    const { data: chat } = await ctx.db.from("channel_configs").select("synced_from_calling").eq("agent_id", ctx.agentId).eq("channel", "messaging").maybeSingle();
+    if (chat && !chat.synced_from_calling) more.push({ target: "channel", key: "messaging.persona_style", value: style });
+  }
+  const { data: own } = await ctx.db.from("agent_blueprints").select("data").eq("agent_id", ctx.agentId).single(), saved = (own?.data ?? {}) as Record<string, any>;
   for (const path of Array.isArray(clear) ? clear.map(String) : []) {
     // "policies.delivery" clears everything about delivery.
-    const keys = Object.keys(FIELDS).filter((k) => k === path || k.startsWith(`${path}.`));
+    const keys = Object.keys(FIELDS).filter((k) => !["tone", "goal"].includes(k) && (k === path || k.startsWith(`${path}.`)));
     if (!keys.length || path === "business") rejected.push(`clear ${path}`);
     more.push(...(path === "business" ? [] : keys).map((key) => ({ target: "field" as const, key, value: null })));
   }
@@ -413,21 +529,24 @@ async function updateBlueprint(args: Record<string, unknown>, ctx: ToolContext):
   const hours = patch.hours as Record<string, [string, string][]> | undefined;
   if (hours) {
     if (!weekly.safeParse(hours).success) { delete patch.hours; rejected.push("hours (invalid format)"); }
-    else if (Object.values(hours).flat().some(([a, b]) => !ctx.provenance.time(a) || !ctx.provenance.time(b))) { delete patch.hours; rejected.push("hours (not stated by the owner)"); }
+    else if (unknownTimes(Object.values(hours).flat(), Object.values(saved.hours ?? {}).flat() as [string, string][], ctx)) { delete patch.hours; rejected.push("hours (not stated by the owner)"); }
     else {
-      const { data: bp } = await ctx.db.from("agent_blueprints").select("data").eq("agent_id", ctx.agentId).single();
-      patch.hours = mergeWeek(bp?.data?.hours ?? {}, hours);
+      patch.hours = mergeWeek((waiting(ctx, "field", "hours") ?? saved.hours ?? {}) as Record<string, [string, string][]>, hours);
     }
   }
   const pol = patch.policies as Record<string, unknown> | undefined;
   const delivery = pol?.delivery as { fee?: number; free_over?: number } | undefined;
   if (delivery) {
-    if (delivery.fee != null && !ctx.provenance.price(delivery.fee)) { delete delivery.fee; rejected.push("delivery fee"); }
-    if (delivery.free_over != null && !ctx.provenance.price(delivery.free_over)) { delete delivery.free_over; rejected.push("free delivery minimum"); }
+    if (delivery.fee != null && delivery.fee !== saved.policies?.delivery?.fee && !ctx.provenance.price(delivery.fee)) { delete delivery.fee; rejected.push("delivery fee"); }
+    if (delivery.free_over != null && delivery.free_over !== saved.policies?.delivery?.free_over && !ctx.provenance.price(delivery.free_over)) { delete delivery.free_over; rejected.push("free delivery minimum"); }
   }
-  if (pol && typeof pol.payment_instructions === "string" && !ctx.provenance.text(pol.payment_instructions)) { delete pol.payment_instructions; rejected.push("payment_instructions"); }
+  if (pol && typeof pol.payment_instructions === "string" && !fromOwner(pol.payment_instructions, saved.policies?.payment_instructions, ctx)) { delete pol.payment_instructions; rejected.push("payment_instructions"); }
   return report(await save([...fieldsOf(patch), ...more], ctx), rejected);
 }
+
+/** Every number in a text is the owner's, or was in it before. */
+const fromOwner = (text: string, before: string | null | undefined, ctx: ToolContext) => { const had = numbersIn(before ?? ""); return ctx.provenance.text(text) || [...numbersIn(text)].every((n) => had.has(n) || ctx.provenance.hasNumber(Number(n))); };
+const unknownTimes = (times: string[][], before: string[][], ctx: ToolContext) => { const had = new Set(before.flat()); return times.flat().some((t) => !had.has(t) && !ctx.provenance.time(t)); };
 
 const SALES_NOTE_KEYS = ["who_buys", "why_they_buy", "hesitations", "proof", "next_step", "next_step_how"] as const;
 
@@ -439,15 +558,22 @@ async function saveSalesNotes(args: Record<string, unknown>, ctx: ToolContext): 
     const val = v.replace(/\s+/g, " ").trim().slice(0, 600);
     // Numbers (results, prices, years, counts) must come from the owner's words or documents.
     if ([...val.matchAll(/\d[\d,]*(?:\.\d+)?/g)].some((m) => !ctx.provenance.hasNumber(Number(m[0].replace(/,/g, ""))))) { rejected.push(k); continue; }
-    inputs.push({ target: "field", key: `sales.${k}`, value: val });
+    inputs.push({ target: "field", key: `sales.${k}`, value: val, ...(k === "next_step" && typeof args.next_step_how === "string" ? { with_how: true } : {}) });
   }
   return report(await save(inputs, ctx), rejected);
 }
 
 async function setDiscount(args: Record<string, unknown>, ctx: ToolContext): Promise<Result> {
   if (args.remove === true) return report(await save([{ target: "field", key: "pricing.discount", value: null }], ctx));
-  const { remove: _r, ...d } = args, numbers = [Number(d.value), ...(d.min_qty != null ? [Number(d.min_qty)] : [])];
-  if (numbers.some((n) => !ctx.provenance.hasNumber(n))) return { ok: false, error: "The discount must be a number the owner stated. Ask for it." };
+  // What isn't mentioned stays: "only when they pay in full" doesn't need the 5% again.
+  const { data: bp } = await ctx.db.from("agent_blueprints").select("data").eq("agent_id", ctx.agentId).single(), was = bp?.data?.pricing?.discount as Record<string, any> | undefined;
+  const { remove: _r, ...given } = args, d: Record<string, any> = { ...was, ...given };
+  if (given.type && was && given.type !== was.type && given.value == null) delete d.value;
+  if (given.min_qty != null && !given.when) d.when = [...new Set([...(d.when ?? []), "min_qty"])];
+  if (!(d.when ?? []).includes("min_qty")) delete d.min_qty;
+  if (d.value == null) return { ok: false, error: "There is no discount yet. Ask how large it may be." };
+  const theirs = (n: unknown, had: unknown) => n == null || Number(n) === had || ctx.provenance.hasNumber(Number(n));
+  if (!theirs(d.value, d.type === was?.type ? was?.value : null) || !theirs(d.min_qty, was?.min_qty)) return { ok: false, error: "The discount must be a number the owner stated. Ask for it." };
   return report(await save([{ target: "field", key: "pricing.discount", value: { ...d, when: d.when ?? [] } }], ctx));
 }
 
@@ -459,17 +585,9 @@ export function quoted(text: string, source: string): boolean {
   return want.length > 0 && lines.some((_, i) => { const has = new Set(words(lines.slice(i, i + 3).join(" "))); return want.filter((w) => has.has(w)).length >= want.length * 0.8; });
 }
 
-/** Amounts, dates and other digits in a greeting must come from the owner or from what is already saved. */
-export function unknownNumbers(text: string, known: string, provenance: Provenance): string[] {
-  const saved = new Set([...known.matchAll(/\d[\d,]*(?:\.\d+)?/g)].map((m) => Number(m[0].replace(/,/g, ""))));
-  return [...text.matchAll(/\d[\d,]*(?:\.\d+)?/g)].map((m) => m[0]).filter((d) => {
-    const n = Number(d.replace(/,/g, ""));
-    return !saved.has(n) && !provenance.hasNumber(n);
-  });
-}
 
 async function setCallingGreeting(args: Record<string, unknown>, ctx: ToolContext): Promise<Result> {
-  const patch: Record<string, string> = {};
+  const patch: Record<string, string> = {}, reset = (Array.isArray(args.reset) ? args.reset : []).filter((k) => ["greeting", "callback_greeting"].includes(k) && typeof args[k] !== "string") as string[];
   for (const k of ["greeting", "callback_greeting"]) {
     const v = args[k];
     if (typeof v !== "string" || !v.trim()) continue;
@@ -480,6 +598,7 @@ async function setCallingGreeting(args: Record<string, unknown>, ctx: ToolContex
   const pb = ctx.playbook, copied = (text: string) => !pb || quoted(text, pb.text) || quoted(text, pb.said);
   if (args.from_playbook !== false && Object.values(patch).some((v) => !copied(v))) return { ok: false, error: "That line is not in the playbook. Copy the greeting from the PLAYBOOK text word for word. If there is none in it, say so. Only if the owner wants new words: send it again with from_playbook false." };
   if (args.from_playbook === true && !pb) return { ok: false, error: "You can't see the playbook now. Ask the owner to paste the line." };
+  if (!Object.keys(patch).length && reset.length) return report(await save(reset.map((k) => ({ target: "channel" as const, key: `calling.${k}`, value: null })), ctx));
   if (!Object.keys(patch).length) return { ok: false, error: "No greeting text was given. Ask the owner what the agent should say." };
   const [{ data: cfg }, { data: items }, bp] = await Promise.all([
     ctx.db.from("channel_configs").select("greeting,callback_greeting").eq("agent_id", ctx.agentId).eq("channel", "calling").single(),
@@ -489,7 +608,7 @@ async function setCallingGreeting(args: Record<string, unknown>, ctx: ToolContex
   const known = [cfg?.greeting, cfg?.callback_greeting, JSON.stringify(bp.data?.data ?? {}), ...(items ?? []).map((i) => (i.price_minor == null ? "" : String(i.price_minor / 100)))].join("\n");
   const unknown = unknownNumbers(Object.values(patch).join("\n"), known, ctx.provenance);
   if (unknown.length) return { ok: false, error: `Not saved: ${unknown.join(", ")} didn't come from the owner. Leave it out or ask.` };
-  return report(await save(Object.entries(patch).map(([k, v]) => ({ target: "channel" as const, key: `calling.${k}`, value: v })), ctx));
+  return report(await save([...Object.entries(patch), ...reset.map((k) => [k, null] as const)].map(([k, v]) => ({ target: "channel" as const, key: `calling.${k}`, value: v })), ctx));
 }
 
 async function setMessages(args: Record<string, unknown>, ctx: ToolContext): Promise<Result> {
@@ -497,15 +616,17 @@ async function setMessages(args: Record<string, unknown>, ctx: ToolContext): Pro
   const { data: items } = await ctx.db.from("catalog_items").select("price_minor").eq("agent_id", ctx.agentId);
   const saved = (items ?? []).map((i) => (i.price_minor == null ? "" : String(i.price_minor / 100))).join("\n");
   for (const [name, key] of [["welcome_message", "messaging.welcome_message"], ["missed_call_message", "calling.missed_call_message"], ["off_topic_reply", "calling.off_topic_reply"], ["emoji_level", "messaging.emoji_level"]] as const) {
+    if (name !== "emoji_level" && typeof args[name] !== "string" && (Array.isArray(args.reset) ? args.reset : []).includes(name)) inputs.push({ target: "channel", key, value: null });
     if (typeof args[name] !== "string") continue;
     if (unknownNumbers(args[name], saved, ctx.provenance).length) rejected.push(name); else inputs.push({ target: "channel", key, value: args[name] });
   }
+  if (!inputs.length && !rejected.length) return { ok: false, error: "Nothing to change was sent." };
   return report(await save(inputs, ctx), rejected);
 }
 
 async function editPlaybook(args: Record<string, unknown>, ctx: ToolContext): Promise<Result> {
   const { data: bp } = await ctx.db.from("agent_blueprints").select("data").eq("agent_id", ctx.agentId).single(), data = (bp?.data ?? {}) as Record<string, any>;
-  if (data.sales_playbook_file) return { ok: false, error: "She follows the owner's own playbook file. The owner replaces or removes that file on the Sales playbook card." };
+  if (data.sales_playbook_file) return addToFile(args, ctx);
   if (!data.sales_playbook) return { ok: false, error: "There is no playbook yet; it is written after setup. Save this with save_sales_notes or upsert_faqs instead." };
   const next = structuredClone(data.sales_playbook) as SalesPlaybook, did: string[] = [], rejected: string[] = [];
   const add = (list: string[], v: unknown, what: string) => { if (typeof v === "string") { list.push(v); did.push(`${what} “${v.slice(0, 50)}”`); } };
@@ -536,9 +657,27 @@ async function editPlaybook(args: Record<string, unknown>, ctx: ToolContext): Pr
   const { playbook } = cleanPlaybook(next), size = (p: SalesPlaybook) => [p.customer_types, p.objections, p.discovery_questions, p.proof, p.never_say].map((l) => l.length).join();
   if (!playbook) return { ok: false, error: "A playbook needs at least one customer type with something to tell them." };
   if (size(playbook) !== size(next)) return { ok: false, error: "That part of the playbook is full, or the customer type has nothing to tell them. Ask what to take out or add." };
+  if (!reachesCalls(playbook, [...(type?.pitch_points ?? []), doubt?.objection ? doubt.answer : null, args.discovery_question, args.proof, args.never_say, args.offer].filter((x): x is string => typeof x === "string"))) return { ok: false, error: NO_ROOM };
   ctx.changes.push(await writeField(ctx.db, ctx.agentId, "sales_playbook", playbook, "ai", `Sales playbook: ${did.join(", ")}`));
   ctx.emit({ type: "blueprint_patch", path: "sales_playbook", source: "ai" });
   return { ok: true, saved: did, rejected_not_from_owner: rejected };
+}
+
+/** The owner's own file: new lines can be added in the right place. Only the owner takes lines out, on the card. */
+function addToFile(args: Record<string, unknown>, ctx: ToolContext): Result {
+  if (Array.isArray(args.remove) && args.remove.length) return { ok: false, error: "She follows the owner's own playbook file. You can't take lines out of it: the owner changes the file and uploads it again on the Sales playbook card." };
+  if (!ctx.compare) return { ok: false, error: "She follows the owner's own playbook file. The owner replaces or removes that file on the Sales playbook card." };
+  const t = args.customer_type as Record<string, any> | undefined, o = args.objection as Record<string, any> | undefined, list = (x: unknown) => (Array.isArray(x) ? x.join("; ") : "");
+  const texts = [
+    t?.name && `A kind of customer: ${t.name}${t.how_to_spot ? `. How to notice them: ${t.how_to_spot}` : ""}${t.problems ? `. Their problems: ${list(t.problems)}` : ""}${t.pitch_points ? `. What to tell them: ${list(t.pitch_points)}` : ""}`,
+    o?.objection && o.answer && `When a customer says "${o.objection}", she answers: ${o.answer}`,
+    args.discovery_question && `She asks customers: ${args.discovery_question}`, args.proof && `Proof she may mention: ${args.proof}`, args.never_say && `She must never say: ${args.never_say}`, args.offer && `The current offer: ${args.offer}`,
+  ].filter((x): x is string => typeof x === "string");
+  if (!texts.length) return { ok: false, error: "Nothing to change was sent." };
+  const strange = unknownNumbers(texts.join("\n"), ctx.playbook?.text ?? "", ctx.provenance);
+  if (strange.length) return { ok: false, error: `Not saved: ${strange.join(", ")} didn't come from the owner. Leave it out or ask.` };
+  for (const text of texts) ctx.compare.held.push({ input: null, source: "ai", locks: "ask", facts: [{ text, only: true, input: null }], label: "Your playbook file", text });
+  return { ok: true, saved: texts };
 }
 
 async function upsertCatalog(args: Record<string, unknown>, ctx: ToolContext): Promise<Result> {
@@ -548,37 +687,51 @@ async function upsertCatalog(args: Record<string, unknown>, ctx: ToolContext): P
     const r = catalogItem.safeParse(raw);
     if (r.success) list.push(r.data); else rejected.push(`${raw?.name ?? "an item"}: ${r.error.issues[0]?.path.join(".") || "not valid"}`);
   }
-  const { data: existing } = await ctx.db.from("catalog_items").select("id,ref,name").eq("agent_id", ctx.agentId);
+  const { data: existing } = await ctx.db.from("catalog_items").select("id,ref,name,description,price_minor,duration_minutes").eq("agent_id", ctx.agentId);
   const usual = (it: { duration_minutes?: number }) => (it.duration_minutes ? "service" : "product");
   for (const it of list) {
     const match = (existing ?? []).find((e) => it.match_ref && e.ref === it.match_ref) ?? (it.name ? (existing ?? []).find((e) => sameName(e.name, it.name!)) : undefined);
     const title = it.name ?? match?.name ?? it.match_ref ?? "an item";
     if (!match && !it.name && !it.remove) { rejected.push(`${title}: ${it.match_ref ? "there is no such item" : "its name is missing"}`); continue; }
     if (it.remove) { if (match) inputs.push({ target: "item", key: match.id, value: null }); else rejected.push(`${title}: there is no such item`); continue; }
-    const priceOk = ctx.provenance.price(it.price), durOk = !it.duration_minutes || ctx.provenance.duration(it.duration_minutes);
+    const whole = match && it.description && unseen(ctx, `item:${match.ref}`);
+    if (whole) { rejected.push(`${title}: you saw only the beginning of its description. All of it is: "${whole}". Send the complete new description`); continue; }
+    const empty = match ? it.clear ?? [] : [];
+    const priceOk = ctx.provenance.price(it.price) || Math.round(it.price! * 100) === match?.price_minor, durOk = !it.duration_minutes || it.duration_minutes === match?.duration_minutes || ctx.provenance.duration(it.duration_minutes);
     if (!priceOk) rejected.push(`${title}: price`);
     if (!durOk) rejected.push(`${title}: duration`);
-    const price = priceOk && it.price != null ? { price_minor: Math.round(it.price * 100), price_from: it.price_from ?? false } : {};
-    const minutes = durOk && it.duration_minutes != null ? { duration_minutes: it.duration_minutes || null } : {};
+    const price = priceOk && it.price != null ? { price_minor: Math.round(it.price * 100), price_from: it.price_from ?? false } : empty.includes("price") ? { price_minor: null, price_from: false } : match && it.price == null && it.price_from !== undefined ? { price_from: it.price_from } : {};
+    const minutes = durOk && it.duration_minutes != null ? { duration_minutes: it.duration_minutes || null } : empty.includes("duration") ? { duration_minutes: null } : {};
     const marks = { ...(it.can_book !== undefined ? { bookable: it.can_book } : {}), ...(it.can_order !== undefined ? { orderable: it.can_order } : {}) };
+    const text = it.description ? { description: it.description } : empty.includes("description") ? { description: null } : {};
     // An existing item keeps what wasn't mentioned.
     inputs.push(match
-      ? { target: "item", key: match.id, value: { ...(it.name ? { name: it.name } : {}), ...(it.description ? { description: it.description } : {}), ...price, ...minutes, ...marks, ...(it.currency ? { currency: it.currency } : {}) } }
+      ? { target: "item", key: match.id, value: { ...(it.name ? { name: it.name } : {}), ...(it.kind ? { kind: it.kind } : {}), ...text, ...price, ...minutes, ...marks, ...(it.currency ? { currency: it.currency } : {}) } }
       : { target: "item", value: { kind: it.kind ?? usual(it), name: it.name, description: it.description ?? null, price_minor: null, price_from: false, duration_minutes: null, ...price, ...minutes, ...marks, currency: it.currency ?? ctx.workspace.currency } });
   }
   return report(await save(inputs, ctx), rejected);
 }
 
+/** The whole text, when the assistant saw only its beginning and is about to write over it. It gets it once. */
+function unseen(ctx: ToolContext, id: string): string | null {
+  const text = ctx.shown?.has(id) ? undefined : ctx.cut?.get(id);
+  if (text === undefined) return null;
+  ctx.shown?.add(id);
+  return text;
+}
+
 async function upsertFaqs(args: Record<string, unknown>, ctx: ToolContext): Promise<Result> {
   const parsed = z.object({ faqs: z.array(z.object({ match_question: z.string().optional(), question: z.string().min(1).max(500).optional(), answer: z.string().min(1).max(3000).optional(), remove: z.boolean().optional() })).max(50) }).safeParse(args);
   if (!parsed.success) return { ok: false, error: "invalid faqs" };
-  const { data: existing } = await ctx.db.from("faqs").select("id,question").eq("agent_id", ctx.agentId);
+  const { data: existing } = await ctx.db.from("faqs").select("id,question,answer").eq("agent_id", ctx.agentId);
   const inputs: ChangeInput[] = [], rejected: string[] = [];
   for (const f of parsed.data.faqs) {
     const title = f.match_question ?? f.question ?? "", match = (existing ?? []).find((e) => sameName(e.question, title));
     if (f.remove) { if (!match) rejected.push(`${title}: there is no such question`); if (match) inputs.push({ target: "faq", key: match.id, value: null }); continue; }
     if (!match && !(f.question && f.answer)) { rejected.push(`${title}: the answer is missing`); continue; }
-    if (!ctx.provenance.text(f.answer)) { rejected.push(title); continue; }
+    const whole = match && f.answer && unseen(ctx, `faq:${match.question}`);
+    if (whole) { rejected.push(`${title}: you saw only the beginning of the answer. All of it is: "${whole}". Send the complete new answer`); continue; }
+    if (f.answer && !fromOwner(f.answer, match?.answer, ctx)) { rejected.push(title); continue; }
     inputs.push({ target: "faq", key: match?.id, value: { ...(f.question ? { question: f.question } : {}), ...(f.answer ? { answer: f.answer } : {}) } });
   }
   return report(await save(inputs, ctx), rejected);
@@ -595,9 +748,10 @@ async function setAvailability(args: Record<string, unknown>, ctx: ToolContext):
   const { weekly: week, exceptions, ...rules } = p.data, inputs: ChangeInput[] = [], rejected: string[] = [];
   if (week) {
     const ranges = Object.values(week).flat() as [string, string][];
-    if (ranges.some(([s, e]) => !ctx.provenance.time(s) || !ctx.provenance.time(e))) rejected.push("weekly hours (not stated by the owner)");
+    const { data: stored } = await ctx.db.from("availability_rules").select("weekday,start_time,end_time").eq("agent_id", ctx.agentId), rows = (waiting(ctx, "booking_hours") ?? stored) as typeof stored;
+    if (unknownTimes(ranges, (rows ?? []).map((r) => [String(r.start_time).slice(0, 5), String(r.end_time).slice(0, 5)]), ctx)) rejected.push("weekly hours (not stated by the owner)");
     else {
-      const { data: rows } = await ctx.db.from("availability_rules").select("weekday,start_time,end_time").eq("agent_id", ctx.agentId), now: Record<string, [string, string][]> = {};
+      const now: Record<string, [string, string][]> = {};
       for (const r of rows ?? []) (now[DAYS[r.weekday]!] ??= []).push([String(r.start_time).slice(0, 5), String(r.end_time).slice(0, 5)]);
       inputs.push({ target: "booking_hours", value: Object.entries(mergeWeek(now, week as Record<string, [string, string][] | undefined>)).flatMap(([day, rs]) => (rs ?? []).map(([s, e]) => ({ weekday: DAYS.indexOf(day as typeof DAYS[number]), start_time: s, end_time: e }))) });
     }

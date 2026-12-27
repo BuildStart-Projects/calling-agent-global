@@ -7,7 +7,7 @@ import { cn } from "@/lib/utils";
 import { Logo } from "@/components/brand/Logo";
 import { ACCEPT } from "@/features/documents/extract";
 import type { UploadItem } from "@/features/documents/useDocumentUpload";
-import { ConfirmCard, Receipt, SuggestionsCard, WhyWeAsk } from "./ChatCards";
+import { ConfirmCard, PlaybookChoiceCard, Receipt, SuggestionsCard, WhyWeAsk } from "./ChatCards";
 import { eventOf, type ChatMessage, type Orchestrator } from "./useOrchestrator";
 
 /** Longer pasted text than this is attached as a file. */
@@ -247,6 +247,7 @@ function Bubble({ m, agentId, chat, counter }: { m: ChatMessage; agentId: string
         )}
         {m.events.map((e, i) => e.type === "saved" ? <Receipt key={i} agentId={agentId} e={e} onUndone={() => chat.patchEvent((x) => x === e, (x) => ({ ...x, undone: true }))} />
           : e.type === "confirm" ? <ConfirmCard key={i} e={e} disabled={chat.streaming} onAnswer={chat.answerLocked} />
+          : e.type === "playbook_choice" && m.stored ? <PlaybookChoiceCard key={i} e={e} disabled={chat.streaming} onAnswer={(answers) => chat.answerPlaybook(m, answers)} />
           : e.type === "suggestions" && m.stored ? <SuggestionsCard key={i} agentId={agentId} messageId={m.id} e={e} onAdded={(picks) => chat.patchEvent((x) => x === e, (x) => ({ ...x, items: x.items.map((it: object, j: number) => (picks.includes(j) ? { ...it, added: true } : it)) }))} />
           : null)}
       </div>

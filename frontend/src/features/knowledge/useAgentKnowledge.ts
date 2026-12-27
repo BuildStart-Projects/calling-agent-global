@@ -34,7 +34,7 @@ export type BlueprintData = {
   /** The owner's own playbook file; used word for word instead of sales_playbook while it is there. */
   sales_playbook_file?: PlaybookFile;
 };
-export type PlaybookFile = { filename: string; content: string; uploaded_at: string };
+export type PlaybookFile = { filename: string; content: string; uploaded_at: string; /** Changed in the chat after it was uploaded. */ edited_at?: string };
 export type NextStepAction = "pay" | "order" | "register" | "visit" | "demo" | "callback" | "whatsapp_details";
 export type SalesPlaybook = {
   customer_types: Array<{ name: string; how_to_spot: string; problems: string[]; pitch_points: string[] }>;
