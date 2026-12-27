@@ -37,21 +37,25 @@ function words(text: string, locale: string) {
   catch { return text.trim().split(/\s+/).filter(Boolean).length; }
 }
 
+const TEXTS = ["greeting", "callback_greeting", "missed_call_message"] as const;
+type TextKey = (typeof TEXTS)[number];
+type Edits = { language?: string; voice?: string; style?: ChannelConfig["persona_style"]; adapt?: boolean } & Partial<Record<TextKey, string>>;
+
 /** Her voice and language: step 3 of setup, and the Voice tab of the agent page. */
 export function VoiceEditor({ agentId: id, inSetup }: { agentId: string; inSetup: boolean }) {
   const navigate = useNavigate();
-  const lists = useCatalogs(), configs = useChannelConfigs(id), catalogs = lists.data, cfg = configs.data;
+  const lists = useCatalogs(), configs = useChannelConfigs(id, true), catalogs = lists.data, cfg = configs.data;
   const { data: k } = useAgentKnowledge(id);
   const { isLocal } = useAuth();
   const { save } = useChanges(id);
   const calling = cfg?.calling;
 
-  const [language, setLanguage] = useState<string>();
-  const [voice, setVoice] = useState<string>();
-  const [style, setStyle] = useState<ChannelConfig["persona_style"]>("friendly");
-  const [adapt, setAdapt] = useState(true);
-  const [greeting, setGreeting] = useState("");
-  const [missed, setMissed] = useState("");
+  // Only what was changed here; everything else shows what is saved now, also when the chat has just changed it.
+  const [edits, setEdits] = useState<Edits>({});
+  const edit = (e: Edits) => setEdits((now) => ({ ...now, ...e }));
+  const language = edits.language ?? calling?.language, voice = edits.voice ?? (calling && (calling.voice_name ?? "Aoede"));
+  const style = edits.style ?? calling?.persona_style ?? "friendly", adapt = edits.adapt ?? calling?.adapt_language ?? true;
+  const text = (k: TextKey) => edits[k] ?? calling?.[k] ?? "";
   const [sample, setSample] = useState("");
   const [filter, setFilter] = useState<(typeof FILTERS)[number]>("all");
   const [playing, setPlaying] = useState<string | null>(null);
@@ -62,16 +66,6 @@ export function VoiceEditor({ agentId: id, inSetup }: { agentId: string; inSetup
   const translateSeq = useRef(0);
   const defaultSample = useRef("");
   const initialTranslated = useRef(false);
-
-  useEffect(() => {
-    if (!calling) return;
-    setLanguage((l) => l ?? calling.language);
-    setVoice((v) => v ?? calling.voice_name ?? "Aoede");
-    setStyle(calling.persona_style);
-    setAdapt(calling.adapt_language);
-    setGreeting((g) => g || calling.greeting || "");
-    setMissed((m) => m || calling.missed_call_message || "");
-  }, [calling]);
 
   const businessName = k?.blueprint.business?.name ?? "our business";
   useEffect(() => {
@@ -104,7 +98,7 @@ export function VoiceEditor({ agentId: id, inSetup }: { agentId: string; inSetup
   };
   const onLanguageChange = (lang: string) => {
     if (lang === language) return;
-    setLanguage(lang);
+    edit({ language: lang });
     void translateSample(lang, sample);
   };
   // The default greeting is written in English; translate it once if the agent's language is different.
@@ -121,7 +115,7 @@ export function VoiceEditor({ agentId: id, inSetup }: { agentId: string; inSetup
   const voices = useMemo(() => elVoices.length ? elVoices
     : (catalogs?.voices ?? []).filter((v) => !v.tags.includes("elevenlabs") && (filter === "all" || v.tags.includes(filter))), [catalogs, filter, elVoices]);
   useEffect(() => {
-    if (elVoices.length && voice && !elVoices.some((v) => v.name === voice)) setVoice(elVoices[0].name);
+    if (elVoices.length && voice && !elVoices.some((v) => v.name === voice)) edit({ voice: elVoices[0].name });
   }, [elVoices, voice]);
   const langLabel = catalogs?.languages.find((l) => l.code === language);
 
@@ -154,10 +148,9 @@ export function VoiceEditor({ agentId: id, inSetup }: { agentId: string; inSetup
     const ok = await save([
       set("language", language), set("voice_name", voice), set("persona_style", style), set("adapt_language", adapt),
       // Changing the language clears the texts so they're written again in the new one.
-      set("greeting", languageChanged ? null : greeting.trim() || null), set("missed_call_message", languageChanged ? null : missed.trim() || null),
-      ...(languageChanged ? [set("callback_greeting", null), set("off_topic_reply", null)] : []),
+      ...(languageChanged ? [...TEXTS, "off_topic_reply"].map((key) => set(key, null)) : TEXTS.filter((key) => edits[key] !== undefined).map((key) => set(key, text(key).trim() || null))),
     ], "Voice saved");
-    if (ok && languageChanged) { setGreeting(""); setMissed(""); }
+    if (ok) { await configs.refetch(); setEdits({}); }
     if (ok && inSetup) {
       // Writes the greeting and the other short texts. If the AI can't be reached, standard ones are used.
       await callFunction("agent-compile", { agent_id: id }).catch(() => undefined);
@@ -194,7 +187,7 @@ export function VoiceEditor({ agentId: id, inSetup }: { agentId: string; inSetup
           <Label>Default language</Label>
           <LanguagePicker value={language} onChange={onLanguageChange} languages={catalogs.languages} />
           <label className="flex items-start gap-3 pt-2 text-sm">
-            <Switch checked={adapt} onCheckedChange={setAdapt} className="mt-0.5" />
+            <Switch checked={adapt} onCheckedChange={(v) => edit({ adapt: v })} className="mt-0.5" />
             <span><span className="font-medium">Follow the caller's language</span><br /><span className="text-muted-foreground">Starts in {langLabel?.label ?? "your language"}, switches if the caller speaks another.</span></span>
           </label>
         </div>
@@ -212,7 +205,7 @@ export function VoiceEditor({ agentId: id, inSetup }: { agentId: string; inSetup
         <Label>Speaking style</Label>
         <div className="mt-2 grid grid-cols-2 gap-2 lg:grid-cols-4">
           {STYLES.map((s) => (
-            <button key={s.key} onClick={() => setStyle(s.key)} className={cn("rounded-xl border p-3 text-left transition-colors", style === s.key ? "border-brand-500 bg-accent" : "hover:bg-muted")}>
+            <button key={s.key} onClick={() => edit({ style: s.key })} className={cn("rounded-xl border p-3 text-left transition-colors", style === s.key ? "border-brand-500 bg-accent" : "hover:bg-muted")}>
               <p className="text-sm font-medium">{s.label}</p>
               <p className="text-xs text-muted-foreground">{s.hint}</p>
             </button>
@@ -234,7 +227,7 @@ export function VoiceEditor({ agentId: id, inSetup }: { agentId: string; inSetup
             const selected = voice === v.name;
             return (
               <motion.div key={v.name} layout className={cn("group relative flex items-center gap-3 rounded-xl border bg-card p-3 transition-colors", selected ? "border-brand-500 ring-2 ring-brand-500/30" : "hover:border-brand-500/40")}>
-                <button onClick={() => setVoice(v.name)} className="flex min-w-0 flex-1 items-center gap-3 text-left" aria-pressed={selected}>
+                <button onClick={() => edit({ voice: v.name })} className="flex min-w-0 flex-1 items-center gap-3 text-left" aria-pressed={selected}>
                   <span className={cn("flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-gradient-to-br text-sm font-semibold text-white", GRADIENTS[i % GRADIENTS.length])}>{v.display_name[0]}</span>
                   <span className="min-w-0">
                     <span className="block truncate text-sm font-medium">{v.display_name}</span>
@@ -254,11 +247,17 @@ export function VoiceEditor({ agentId: id, inSetup }: { agentId: string; inSetup
       <div className="mt-8 grid gap-6 md:grid-cols-2">
         <div className="space-y-1.5">
           <Label htmlFor="greet">Greeting when answering</Label>
-          <Textarea id="greet" value={greeting} onChange={(e) => setGreeting(e.target.value)} rows={2} placeholder="Leave empty and we'll write it in your language" />
+          <Textarea id="greet" value={text("greeting")} onChange={(e) => edit({ greeting: e.target.value })} rows={3} maxLength={600} placeholder="Leave empty and we'll write it in your language" />
+          <p className="text-xs text-muted-foreground">A customer calls her.</p>
+        </div>
+        <div className="space-y-1.5">
+          <Label htmlFor="callback">Greeting when calling back</Label>
+          <Textarea id="callback" value={text("callback_greeting")} onChange={(e) => edit({ callback_greeting: e.target.value })} rows={3} maxLength={600} placeholder="Leave empty and we'll write it in your language" />
+          <p className="text-xs text-muted-foreground">She calls the customer, for example after a missed call.</p>
         </div>
         <div className="space-y-1.5">
           <Label htmlFor="missed">WhatsApp message after a missed call</Label>
-          <Textarea id="missed" value={missed} onChange={(e) => setMissed(e.target.value)} rows={2} placeholder="Leave empty and we'll write it in your language" />
+          <Textarea id="missed" value={text("missed_call_message")} onChange={(e) => edit({ missed_call_message: e.target.value })} rows={3} maxLength={600} placeholder="Leave empty and we'll write it in your language" />
         </div>
       </div>
     </>,

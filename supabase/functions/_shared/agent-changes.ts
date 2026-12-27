@@ -72,7 +72,7 @@ const RULES: Record<string, [label: string, schema: ZodTypeAny]> = {
 const text = (max: number) => clean(max).nullable();
 const CHANNEL: Record<string, [label: string, schema: ZodTypeAny]> = {
   "calling.language": ["Language", z.string().max(20)], "calling.adapt_language": ["Follow the caller's language", z.boolean()], "calling.voice_name": ["Voice", z.string().max(80)],
-  "calling.persona_style": ["Speaking style", z.enum(["friendly", "professional", "energetic", "reassuring"])], "calling.greeting": ["Greeting", text(600)],
+  "calling.persona_style": ["Speaking style", z.enum(["friendly", "professional", "energetic", "reassuring"])], "calling.greeting": ["Greeting when answering", text(600)],
   "calling.missed_call_message": ["Missed call message", text(600)], "calling.callback_greeting": ["Greeting when calling back", text(600)], "calling.off_topic_reply": ["Reply to unrelated questions", text(600)],
   "calling.custom_instructions": ["Extra instructions", text(4000)],
   "messaging.welcome_message": ["Welcome message", text(600)], "messaging.emoji_level": ["Emojis", z.enum(["none", "light", "expressive"])], "messaging.synced_from_calling": ["Same language and style as calls", z.boolean()],

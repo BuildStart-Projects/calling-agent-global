@@ -69,18 +69,17 @@ export const ORCHESTRATOR_TOOLS: Record<string, ToolSpec> = {
             type: "object",
             properties: {
               match_ref: str("Existing item ref like s3, to update or remove it"),
-              name: str("Item name"),
+              name: str("Item name. For an existing item only when it is renamed"),
               kind: { type: "string", enum: ["service", "product"] },
               description: str("What is included, per month or per person, a normal price beside an offer"),
               price: { type: "number", description: "What the customer pays now, exactly as stated" },
               price_from: { type: "boolean", description: "True if the owner said 'from'/'starting at'" },
               currency: str("ISO currency if different from the workspace currency"),
-              duration_minutes: { type: "integer", description: "Duration for services" },
+              duration_minutes: { type: "integer", description: "How long one appointment takes. Never the call minutes or hours a package includes (that is description). 0 removes it" },
               can_book: { type: "boolean", description: "Only if the owner says so" },
               can_order: { type: "boolean", description: "Only if the owner says so" },
               remove: { type: "boolean" },
             },
-            required: ["name"],
           },
         },
       },
@@ -196,12 +195,13 @@ export const ORCHESTRATOR_TOOLS: Record<string, ToolSpec> = {
   },
   set_calling_greeting: {
     name: "set_calling_greeting",
-    description: "Change the first thing the Calling Agent says: its greeting. This is the only place greetings are saved; never put one in notes. If the owner gives the exact words, save them exactly as written, unchanged and complete. If they describe what they want, write it in the language of the current greeting, short and natural. Only include fields you are changing.",
+    description: "Change the first thing the Calling Agent says: its greeting. This is the only place greetings are saved; never put one in notes. There are two. 'The greeting' is the one when she answers. If the owner's text can't be said to someone who calls her (it says that she is the one calling, or follows up), and they didn't say which one they mean, save nothing and ask. If the owner gives the exact words, save them exactly as written, unchanged and complete. If they describe what they want, write it in the language of the current greeting, short and natural. Only include fields you are changing.",
     parameters: {
       type: "object",
       properties: {
-        greeting: str("What the agent says first when it answers a customer's call"),
-        callback_greeting: str("What the agent says first when it calls a customer back; only if the owner asks about call-backs"),
+        greeting: str("What she says first when she answers a customer's call. This is the one meant by 'the greeting'"),
+        callback_greeting: str("What she says first when she calls a customer back; only when the owner says that it is for calling back"),
+        from_playbook: { type: "boolean", description: "True: a line copied from the owner's playbook, word for word. False: the owner wants new words" },
       },
     },
   },
@@ -238,13 +238,14 @@ const weekly = z.object(Object.fromEntries(DAYS.map((d) => [d, z.array(range).ma
 const number = z.preprocess((v) => (typeof v === "string" ? amount(v) ?? undefined : v), z.number().optional());
 const catalogItem = z.object({
   match_ref: z.string().max(10).optional(),
-  name: z.coerce.string().trim().min(1).max(200),
+  // Only a new item needs one: "s9 includes landline calls" is enough for one that is there.
+  name: z.union([z.string(), z.number()]).transform((v) => String(v).trim()).pipe(z.string().min(1).max(200).refine((s) => !/^(undefined|null|nan)$/i.test(s))).optional(),
   kind: z.enum(["service", "product"]).optional().catch(undefined),
   description: z.string().transform((s) => s.slice(0, 1000)).optional(),
   price: number.pipe(z.number().min(0).max(1_000_000_000).optional()),
   price_from: z.boolean().optional().catch(undefined),
   currency: z.unknown().transform((c) => currencyCode(c) ?? undefined),
-  duration_minutes: number.pipe(z.number().int().min(1).max(1440).optional()).catch(undefined),
+  duration_minutes: number.pipe(z.number().int().min(0).max(1440).optional()).catch(undefined),
   can_book: z.boolean().optional().catch(undefined), can_order: z.boolean().optional().catch(undefined),
   remove: z.boolean().optional().catch(undefined),
 });
@@ -270,6 +271,8 @@ export type ToolContext = {
   files: Map<number, { filename: string; digest: Digest }>;
   /** This chat is about one helping skill. */
   helper?: string | null;
+  /** The owner's uploaded playbook, when they just mentioned it, and what they wrote. */
+  playbook?: { text: string; said: string } | null;
   emit: (e: ToolEvent) => void;
   /** Collected during the turn. */
   changes: Change[];
@@ -450,6 +453,12 @@ async function setDiscount(args: Record<string, unknown>, ctx: ToolContext): Pro
 
 export const GREETING_MAX = 600;
 
+/** Nearly all words of `text` stand together in `source` (a name may be filled in where it has a placeholder). */
+export function quoted(text: string, source: string): boolean {
+  const words = (s: string) => s.normalize("NFC").toLowerCase().match(/[\p{L}\p{M}\p{N}\u200d]+/gu) ?? [], want = words(text), lines = source.split("\n").filter((l) => l.trim());
+  return want.length > 0 && lines.some((_, i) => { const has = new Set(words(lines.slice(i, i + 3).join(" "))); return want.filter((w) => has.has(w)).length >= want.length * 0.8; });
+}
+
 /** Amounts, dates and other digits in a greeting must come from the owner or from what is already saved. */
 export function unknownNumbers(text: string, known: string, provenance: Provenance): string[] {
   const saved = new Set([...known.matchAll(/\d[\d,]*(?:\.\d+)?/g)].map((m) => Number(m[0].replace(/,/g, ""))));
@@ -467,6 +476,10 @@ async function setCallingGreeting(args: Record<string, unknown>, ctx: ToolContex
     if (v.trim().length > GREETING_MAX) return { ok: false, error: `The greeting is too long (limit ${GREETING_MAX} characters). Ask the owner for a shorter one.` };
     patch[k] = v.trim();
   }
+  // "Use the one in my playbook" must be a line that is really in it.
+  const pb = ctx.playbook, copied = (text: string) => !pb || quoted(text, pb.text) || quoted(text, pb.said);
+  if (args.from_playbook !== false && Object.values(patch).some((v) => !copied(v))) return { ok: false, error: "That line is not in the playbook. Copy the greeting from the PLAYBOOK text word for word. If there is none in it, say so. Only if the owner wants new words: send it again with from_playbook false." };
+  if (args.from_playbook === true && !pb) return { ok: false, error: "You can't see the playbook now. Ask the owner to paste the line." };
   if (!Object.keys(patch).length) return { ok: false, error: "No greeting text was given. Ask the owner what the agent should say." };
   const [{ data: cfg }, { data: items }, bp] = await Promise.all([
     ctx.db.from("channel_configs").select("greeting,callback_greeting").eq("agent_id", ctx.agentId).eq("channel", "calling").single(),
@@ -538,17 +551,19 @@ async function upsertCatalog(args: Record<string, unknown>, ctx: ToolContext): P
   const { data: existing } = await ctx.db.from("catalog_items").select("id,ref,name").eq("agent_id", ctx.agentId);
   const usual = (it: { duration_minutes?: number }) => (it.duration_minutes ? "service" : "product");
   for (const it of list) {
-    const match = (existing ?? []).find((e) => it.match_ref && e.ref === it.match_ref) ?? (existing ?? []).find((e) => sameName(e.name, it.name));
-    if (it.remove) { if (match) inputs.push({ target: "item", key: match.id, value: null }); else rejected.push(`${it.name}: there is no such item`); continue; }
-    const priceOk = ctx.provenance.price(it.price), durOk = ctx.provenance.duration(it.duration_minutes);
-    if (!priceOk) rejected.push(`${it.name}: price`);
-    if (!durOk) rejected.push(`${it.name}: duration`);
+    const match = (existing ?? []).find((e) => it.match_ref && e.ref === it.match_ref) ?? (it.name ? (existing ?? []).find((e) => sameName(e.name, it.name!)) : undefined);
+    const title = it.name ?? match?.name ?? it.match_ref ?? "an item";
+    if (!match && !it.name && !it.remove) { rejected.push(`${title}: ${it.match_ref ? "there is no such item" : "its name is missing"}`); continue; }
+    if (it.remove) { if (match) inputs.push({ target: "item", key: match.id, value: null }); else rejected.push(`${title}: there is no such item`); continue; }
+    const priceOk = ctx.provenance.price(it.price), durOk = !it.duration_minutes || ctx.provenance.duration(it.duration_minutes);
+    if (!priceOk) rejected.push(`${title}: price`);
+    if (!durOk) rejected.push(`${title}: duration`);
     const price = priceOk && it.price != null ? { price_minor: Math.round(it.price * 100), price_from: it.price_from ?? false } : {};
-    const minutes = durOk && it.duration_minutes != null ? { duration_minutes: it.duration_minutes } : {};
+    const minutes = durOk && it.duration_minutes != null ? { duration_minutes: it.duration_minutes || null } : {};
     const marks = { ...(it.can_book !== undefined ? { bookable: it.can_book } : {}), ...(it.can_order !== undefined ? { orderable: it.can_order } : {}) };
     // An existing item keeps what wasn't mentioned.
     inputs.push(match
-      ? { target: "item", key: match.id, value: { name: it.name, ...(it.description ? { description: it.description } : {}), ...price, ...minutes, ...marks, ...(it.currency ? { currency: it.currency } : {}) } }
+      ? { target: "item", key: match.id, value: { ...(it.name ? { name: it.name } : {}), ...(it.description ? { description: it.description } : {}), ...price, ...minutes, ...marks, ...(it.currency ? { currency: it.currency } : {}) } }
       : { target: "item", value: { kind: it.kind ?? usual(it), name: it.name, description: it.description ?? null, price_minor: null, price_from: false, duration_minutes: null, ...price, ...minutes, ...marks, currency: it.currency ?? ctx.workspace.currency } });
   }
   return report(await save(inputs, ctx), rejected);

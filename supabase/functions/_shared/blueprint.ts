@@ -57,10 +57,10 @@ export function compactBlueprint(k: KnowledgeSnapshot): string {
   if (b.tone) lines.push(`tone: ${b.tone}`);
   if (b.notes) lines.push(`notes: ${b.notes}`);
   if (b.sales && Object.keys(b.sales).length) lines.push(`sales notes: ${JSON.stringify(b.sales)}`);
-  if (b.sales_playbook_file) lines.push(`sales playbook: the owner's uploaded file "${b.sales_playbook_file.filename}" (the owner replaces or removes it under Sales)`);
+  if (b.sales_playbook_file) lines.push(`sales playbook: the owner's uploaded file "${b.sales_playbook_file.filename}" (you see its text only when the owner mentions the playbook; the owner replaces or removes it on the Sales playbook card)`);
   else if (b.sales_playbook) lines.push(`sales playbook: ${b.sales_playbook.customer_types?.length ?? 0} customer type(s), ${b.sales_playbook.meta?.status === "approved" ? "approved by the owner" : "draft"}: ${short([...(b.sales_playbook.customer_types ?? []).map((t) => (t as { name?: string }).name), ...((b.sales_playbook.objections as Array<{ objection?: string }> | undefined) ?? []).map((o) => `“${o.objection}”`)].filter(Boolean).join(", "), 400)}`);
-  if (k.callingGreeting !== undefined) lines.push(`calling greeting (said first, word for word, when it answers a call): ${k.callingGreeting ? JSON.stringify(k.callingGreeting) : "(written automatically)"}`);
-  if (k.callbackGreeting) lines.push(`greeting when it calls a customer back: ${JSON.stringify(k.callbackGreeting)}`);
+  if (k.callingGreeting !== undefined) lines.push(`greeting when answering a call ("the greeting"): ${k.callingGreeting ? JSON.stringify(k.callingGreeting) : "(written automatically)"}`);
+  if (k.callbackGreeting) lines.push(`greeting when calling a customer back: ${JSON.stringify(k.callbackGreeting)}`);
   lines.push(`handoff_phone: ${k.handoffPhone ?? "(not set)"}`);
   const texts = Object.entries(k.messages ?? {}).filter(([, v]) => v);
   if (texts.length) lines.push(`fixed messages: ${texts.map(([n, v]) => `${n}: ${JSON.stringify(short(v!, 160))}`).join("; ")}`);

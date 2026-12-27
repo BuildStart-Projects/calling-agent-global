@@ -6,7 +6,7 @@ import { forgotToSave, openSession, runTurn } from "../../functions/_shared/setu
 import { digestText, mergeDigests, parseLines } from "../../functions/_shared/file-reading.ts";
 
 const read = (f: string) => Deno.readTextFile(new URL(`../../migrations/${f}`, import.meta.url));
-const newest = await read("20261227000047_chat_saves_and_reads_files.sql");
+const newest = await read("20261227000048_greetings_and_playbook_files.sql");
 const sql = (await read("20261224000043_setup_chat_per_skill.sql")).replace("('orchestrator.base', 3,", "('old', 3,") + newest;
 const TEMPLATES = [...sql.matchAll(/\('([a-z_.]+)', (\d+), \$t\$([\s\S]*?)\$t\$/g)].map((m) => ({ id: m[1], key: m[1], version: Number(m[2]), body: m[3], active: true }));
 for (const key of ["orchestrator.mode.knowledge", "playbook.generic"]) TEMPLATES.push({ id: key, key, version: 1, body: `(${key})`, active: true });
@@ -154,6 +154,52 @@ Deno.test("saying it is saved without saving it is corrected before the owner se
   await w.turn("onboarding", { message: "Thanks" }, { reply: "You're welcome.", actions: [] });
   assertEquals(w.prompts.length, 3, "small talk costs one call");
   assert(forgotToSave("මම ඒවා එකතු කළා", "ok", "", 0) && !forgotToSave("Which one?", "The one for 4999", "Starter 4999", 0));
+});
+
+Deno.test("changing something about an item never touches its name", async () => {
+  const w = world("sales"), it = w.t.catalog_items[0], name = it.name;
+  const r = await w.turn("knowledge", { message: "that one includes landline calls" }, act("upsert_catalog_items", { items: [{ match_ref: it.ref, description: "Includes landline calls" }] }));
+  assertEquals([it.name, it.description, r.get("saved").lines[0].text], [name, "Includes landline calls", `${name}: description changed`]);
+  it.duration_minutes = 600;
+  await w.turn("knowledge", { message: "it has no duration" }, act("upsert_catalog_items", { items: [{ match_ref: it.ref, duration_minutes: 0 }] }));
+  assertEquals([it.duration_minutes, it.name], [null, name]);
+  const n = w.t.catalog_items.length, wrong = [{ description: "x" }, { match_ref: "s99", description: "x" }, { name: "undefined", price: null }];
+  await w.turn("knowledge", { message: "and this" }, act("upsert_catalog_items", { items: wrong }), { reply: "Which one?", actions: [] });
+  assertEquals([w.t.catalog_items.length, w.t.catalog_items.some((c: any) => !c.name || c.name === "undefined")], [n, false]);
+  await w.turn("knowledge", { message: "remove it" }, act("upsert_catalog_items", { items: [{ match_ref: it.ref, remove: true }] }));
+  assertEquals(w.t.catalog_items.length, n - 1);
+});
+
+const SCRIPT = `# Playbook\nSTAGE 1: Greeting\n  > "Hello Sir, this is Hasini from {business_name}. Do you have two minutes to talk?"\nRULE 01: Never argue.`;
+Deno.test("a playbook file is never saved as products", async () => {
+  const w = world("sales"), before = w.t.catalog_items.length, faqs = w.t.faqs.length, doc = { ...file("d1", "S| playbook\nI| STAGE 1\nI| RULE 01\nI| DEMO 04 | 4\nI| Starter Plan | 7999\nQ| Too expensive? | Say it pays back.\nN| Speak warmly", "playbook.md"), raw_text: SCRIPT };
+  w.t.documents.push(doc);
+  const r = await w.turn("knowledge", { message: "take this as the sales playbook", docs: ["d1"] }, act("save_from_file", { file: 1 }));
+  assertEquals([w.t.catalog_items.length, w.t.faqs.length, r.get("saved")], [before, faqs, undefined]);
+  assertEquals(r.get("suggestions").items.map((i: any) => i.text), ["Added Starter Plan · 7,999 USD"], "a price in it is shown to the owner");
+  assert(w.prompts[0]!.includes("a script or playbook. She doesn't follow it yet") && w.prompts[0]!.includes("Sales playbook card") && !w.prompts[0]!.includes("[PLAYBOOK:"));
+  w.bp().data.sales_playbook_file = { filename: "playbook.md", content: SCRIPT.replace(/\n/g, "\n\n"), uploaded_at: "" };
+  const calls = w.prompts.length;
+  await w.turn("knowledge", { message: "do you follow this?", docs: ["d1"] }, { reply: "Yes, she follows it.", actions: [] });
+  assert(w.prompts.at(-1)!.includes("already follows this playbook") && w.prompts.length === calls + 1);
+});
+
+Deno.test("two greetings: the right one is named, and a line from the playbook is really in it", async () => {
+  const w = world("sales"), calling = () => w.t.channel_configs.find((c: any) => c.channel === "calling");
+  w.bp().data.sales_playbook_file = { filename: "p.md", content: SCRIPT, uploaded_at: "" };
+  const r = await w.turn("knowledge", { message: "Change the greeting to: Hi, Salon here!" }, act("set_calling_greeting", { greeting: "Hi, Salon here!" }));
+  assert(r.get("saved").lines[0].text.startsWith("Greeting when answering: "));
+  assert(!w.prompts[0]!.includes("Never argue"), "the playbook isn't paid for with every message");
+  const made = { greeting: "Hi, I am Hasini. How can I help you today?" }, line = "Hello Sir, this is Hasini from My Salon. Do you have two minutes to talk?";
+  await w.turn("knowledge", { message: "use the greeting in the sales playbook" }, act("set_calling_greeting", made), act("set_calling_greeting", { greeting: line, from_playbook: true }));
+  assert(w.prompts[1]!.includes("[PLAYBOOK: p.md]") && w.prompts[1]!.includes("Never argue") && w.prompts[2]!.includes("not in the playbook"));
+  assertEquals(calling().greeting, line, "its own words were refused, the real line was saved");
+  await w.turn("knowledge", { message: "make a new one that fits the playbook" }, act("set_calling_greeting", { ...made, from_playbook: false }));
+  assertEquals(calling().greeting, made.greeting);
+  await w.turn("knowledge", { message: "forget the playbook, say: Good morning, Lotus here" }, act("set_calling_greeting", { greeting: "Good morning, Lotus here" }));
+  assertEquals(calling().greeting, "Good morning, Lotus here", "the owner's own words are always fine");
+  const cb = await w.turn("knowledge", { message: "when she calls back: Hi, you called us?" }, act("set_calling_greeting", { callback_greeting: "Hi, you called us?" }));
+  assert(cb.get("saved").lines[0].text.startsWith("Greeting when calling back: ") && calling().greeting === "Good morning, Lotus here");
 });
 
 Deno.test("a file that couldn't be read is never described", async () => {

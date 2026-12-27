@@ -19,10 +19,12 @@ export type FileItem = {
 export type Digest = {
   v: 2; items: FileItem[]; business: Record<string, string>; hours: Record<string, [string, string][]>;
   rules: Record<string, string>; faqs: Array<{ question: string; answer: string }>; notes: string[];
+  /** A script or playbook (how to talk), not a list of what is sold. */
+  guide?: boolean;
 };
 export const emptyDigest = (): Digest => ({ v: 2, items: [], business: {}, hours: {}, rules: {}, faqs: [], notes: [] });
 export const isDigest = (d: unknown): d is Digest => (d as Digest | null)?.v === 2;
-export const hasFacts = (d: Digest) => Boolean(d.items.length || d.faqs.length || d.notes.length || [d.business, d.hours, d.rules].some((o) => Object.keys(o).length));
+export const hasFacts = (d: Digest) => Boolean(d.guide || d.items.length || d.faqs.length || d.notes.length || [d.business, d.hours, d.rules].some((o) => Object.keys(o).length));
 
 const DAYS = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
 const BUSINESS = ["name", "industry", "description", "address", "service_area", "website"];
@@ -58,7 +60,7 @@ export function parseLines(text: string): { digest: Digest; unreadable: boolean 
   const d = emptyDigest();
   let unreadable = false;
   for (const raw of text.split("\n")) {
-    const m = /^\s*(\?)?\s*([IBHPQNX])\s*\|(.*)$/.exec(raw);
+    const m = /^\s*(\?)?\s*([IBHPQNXS])\s*\|(.*)$/.exec(raw);
     if (!m) continue;
     const f = m[3]!.split("|").map((x) => x.replace(/\s+/g, " ").trim()), [a = "", b = ""] = f;
     switch (m[2]) {
@@ -74,6 +76,7 @@ export function parseLines(text: string): { digest: Digest; unreadable: boolean 
       case "H": hoursLine(a, b, d.hours); break;
       case "Q": if (a && b) d.faqs.push({ question: a.slice(0, 500), answer: b.slice(0, 2000) }); break;
       case "N": if (a) d.notes.push(f.filter(Boolean).join(", ").slice(0, 300)); break;
+      case "S": d.guide = true; break;
       case "X": unreadable = true;
     }
   }
@@ -83,9 +86,20 @@ export function parseLines(text: string): { digest: Digest; unreadable: boolean 
 export const sameName = (a: string, b: string) => nameKey(a) === nameKey(b);
 const nameKey = (s: string) => s.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{M}\p{N}+%$#&]+/gu, " ").trim(); // "Enterprise" and "Enterprise+" are two items
 
+/** "RULE 01", "Stage 2", "DEMO RULES": the headings of a script, not something a customer can buy. */
+const SCRIPT_PART = /^(rules?|stages?|steps?|demos?|branch(es)?|phases?|scenes?)( rules?)?[\s\d.:#-]*$/i;
+/** In a script only what has a price can be a product, and the owner checks it: the price list may say something else. */
+function onlySold(d: Digest): Digest {
+  const parts = d.items.filter((i) => SCRIPT_PART.test(i.name));
+  if (parts.length >= 3 && parts.filter((i) => i.price == null).length > parts.length / 2) d.guide = true;
+  if (d.guide) { d.items = d.items.filter((i) => i.price != null && !SCRIPT_PART.test(i.name)).map((i) => ({ ...i, unsure: true })); d.faqs = []; d.notes = []; }
+  return d;
+}
+
 /** Parts of one file together. The same item on two pages counts once; with another price it is one to check. */
 export function mergeDigests(parts: Digest[]): Digest {
   const out = emptyDigest(), seen = new Map<string, FileItem>();
+  if (parts.some((p) => p.guide)) out.guide = true;
   for (const p of parts) {
     for (const i of p.items) {
       const k = nameKey(i.name), was = seen.get(k);
@@ -97,7 +111,7 @@ export function mergeDigests(parts: Digest[]): Digest {
     for (const q of p.faqs) if (out.faqs.length < 40 && !out.faqs.some((x) => sameName(x.question, q.question))) out.faqs.push(q);
     for (const n of p.notes) if (out.notes.length < 12 && !out.notes.includes(n)) out.notes.push(n);
   }
-  return out;
+  return onlySold(out);
 }
 
 /** In text every number can be looked up, which costs nothing. One that isn't there was made up: the owner checks that item. */
@@ -115,7 +129,7 @@ export function checkNumbers(d: Digest, text: string): Digest {
 const money = (n: number) => n.toLocaleString("en-US", { maximumFractionDigits: 2 });
 /** What the setup chat is told: enough to talk about and to choose from, not everything again. */
 export function digestText(d: Digest): string {
-  const lines: string[] = [], many = d.items.length > 40;
+  const lines: string[] = d.guide ? ["This is a script or playbook: how to talk to customers, not a price list. Its stages, rules and examples are not products or questions."] : [], many = d.items.length > 40;
   if (Object.keys(d.business).length) lines.push(`business: ${Object.entries(d.business).map(([k, v]) => `${k}=${v}`).join("; ")}`);
   if (d.items.length) {
     const priced = d.items.filter((i) => i.price != null).length;
@@ -135,6 +149,7 @@ export function digestText(d: Digest): string {
 export function headline(d: Digest): string {
   const n = (c: number, one: string) => (c ? `${c} ${one}${c === 1 ? "" : "s"}` : "");
   const bits = [n(d.items.length, "item"), d.items.some((i) => i.price != null) ? "prices" : "", Object.keys(d.business).length ? "business details" : "", Object.keys(d.hours).length ? "opening hours" : "", n(d.faqs.length, "question"), Object.keys(d.rules).length ? "rules" : ""].filter(Boolean);
+  if (d.guide) return bits.length ? `A script or playbook, with ${bits.join(", ")}` : "A script or playbook";
   return `${bits.join(", ") || "Useful details"} found`;
 }
 

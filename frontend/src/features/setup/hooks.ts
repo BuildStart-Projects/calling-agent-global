@@ -10,8 +10,10 @@ export type ChannelConfig = {
 export type Voice = { name: string; display_name: string; descriptor: string; tags: string[] };
 export type Language = { code: string; label: string; native_label: string };
 
-export function useChannelConfigs(agentId: string | undefined) {
+/** `fresh`: for a page where it is edited. It must never show, or save, something older than what the chat just wrote. */
+export function useChannelConfigs(agentId: string | undefined, fresh = false) {
   return useQuery({
+    ...(fresh ? { refetchOnMount: "always" as const, refetchOnWindowFocus: "always" as const } : {}),
     queryKey: ["channel-configs", agentId],
     enabled: Boolean(agentId),
     queryFn: async () => {

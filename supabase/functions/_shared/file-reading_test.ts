@@ -23,6 +23,15 @@ Deno.test("pages together: an item twice counts once, with two prices it is one 
   assertEquals(d.items.map((i) => [i.name, i.price, i.unsure]), [["Tea", 100, true], ["Cake", 500, false], ["Tea+", 90, false]]);
 });
 
+Deno.test("a script isn't a price list, also when the model doesn't say so", () => {
+  const p = (t: string) => mergeDigests([parseLines(t).digest]);
+  const d = p("I| RULE 01\nI| STAGE 1\nI| Step 2.1\nI| DEMO 04 | 4\nI| Growth Plan | 16999\nN| Speak warmly");
+  assertEquals([d.guide, d.items.map((i) => [i.name, i.unsure]), d.notes, headline(d)], [true, [["Growth Plan", true]], [], "A script or playbook, with 1 item, prices"]);
+  assertEquals(mergeDigests([parseLines("I| Tea | 100").digest, parseLines("S| playbook").digest]).items[0]!.unsure, true);
+  const courses = p("I| Stage 1 | 5000\nI| Stage 2 | 6000\nI| Stage 3 | 7000\nI| Free trial");
+  assertEquals([courses.guide, courses.items.length], [undefined, 4], "stages that are sold are products");
+});
+
 Deno.test("a price that isn't in the text is not saved", () => {
   const d = checkNumbers(parseLines("I| Tea | 100\nI| Cake | 555").digest, "Tea 100, Cake 500");
   assertEquals(d.items.map((i) => [i.price, i.unsure]), [[100, false], [null, true]]);

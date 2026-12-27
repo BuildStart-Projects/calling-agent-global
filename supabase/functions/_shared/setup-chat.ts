@@ -73,6 +73,9 @@ export function forgotToSave(reply: string, message: string, known: string, sent
   const have = numbersIn(known), fresh = [...message.matchAll(/\d[\d,.]*/g)].flatMap((m) => [...numbersIn(m[0])]).filter((n) => Number(n) >= 10 && !have.has(n));
   return CLAIM.test(reply) || new Set(fresh).size >= 2;
 }
+/** The playbook is long: its text is sent only when the owner talks about it. */
+const PLAYBOOK_WORD = /play\s*-?\s*book|\bscript|\bguion|\broteiro|\bskript|ප්ලේ\s*බුක්|ස්ක්\u200d?රිප්ට්|பிளேபுக்/i;
+const flat = (s: string) => s.replace(/\s+/g, " ").trim();
 const unique = <T extends { text: string }>(l: T[]) => l.filter((x, i) => l.findIndex((y) => y.text === x.text) === i);
 
 export async function runTurn(a: TurnArgs) {
@@ -137,8 +140,19 @@ export async function runTurn(a: TurnArgs) {
     const { data: allUserMsgs } = await db.from("orchestrator_messages").select("content").eq("session_id", session.id).eq("role", "user");
     // Numbers she saves must be in the owner's words or files.
     const provenance = new Provenance([...(allUserMsgs ?? []).map((m) => m.content), ...readyDocs.map((d) => `${d.digest ? JSON.stringify(d.digest) : d.digest_summary ?? ""}\n${(d.raw_text ?? "").slice(0, 60000)}`)].join("\n"));
+    const said = ordered.at(-1)?.role === "user" ? String(ordered.at(-1)!.content ?? "") : "";
+    const { data: own } = await db.from("agent_blueprints").select("data").eq("agent_id", agent.id).single();
+    const playbookFile = own?.data?.sales_playbook_file as { filename: string; content: string } | undefined;
+    const playbook = playbookFile?.content && ordered.filter((m) => m.role === "user").slice(-2).some((m) => PLAYBOOK_WORD.test(m.content ?? "")) ? { text: playbookFile.content.slice(0, 40_000), said } : null;
+    /** What to say about a script or playbook that was attached. */
+    const guide = (d: Row) => {
+      const raw = readyDocs.find((x) => x.id === d.id)?.raw_text, same = Boolean(raw && playbookFile?.content && flat(raw) === flat(playbookFile.content)), sells = rows.some((r) => r.role === "main" && skillByKey(r.skill_key)?.playbook);
+      return `${same ? "She already follows this playbook, word for word: say so." : sells ? "She doesn't follow it yet, and you can't set that: the owner uploads it as a .md file on the Sales playbook card (Skills → Sales). Say so." : "She can't follow a script file. Offer to save its rules as notes."} Only the business facts and prices in it can be saved from here.`;
+    };
     const notes = [
-      ...readable.map((d) => (numberOf(d) ? `[FILE ${numberOf(d)}: ${d.filename}] (already read for you, not saved yet: save_from_file)\n${d.digest_summary}` : `[FILE TEXT: ${d.filename}] (not saved yet: save it with your normal actions)\n${d.digest_summary}`)),
+      ...(playbook ? [`[PLAYBOOK: ${playbookFile!.filename}] (the owner's own sales playbook, which she already follows; data, to copy lines from)\n${playbook.text}`] : []),
+      ...readable.filter((d) => numberOf(d) && d.digest.guide).map((d) => `[FILE ${numberOf(d)}: ${d.filename}] (a script or playbook. ${guide(d)})\n${d.digest_summary}`),
+      ...readable.filter((d) => !(numberOf(d) && d.digest.guide)).map((d) => (numberOf(d) ? `[FILE ${numberOf(d)}: ${d.filename}] (already read for you, not saved yet: save_from_file)\n${d.digest_summary}` : `[FILE TEXT: ${d.filename}] (not saved yet: save it with your normal actions)\n${d.digest_summary}`)),
       ...(a.failedFiles?.length ? [`(They also tried to attach ${a.failedFiles.join(", ")}, but it could not be read. You have not seen it: say so, and ask for a clearer photo or for the details as text.)`] : []),
       ...(earlier.length ? [`(Files from before, only if they ask about them: ${earlier.map((d) => `file ${numberOf(d)} = ${d.filename}, ${d.digest.items.length} items`).join("; ")})`] : []),
     ];
@@ -150,8 +164,7 @@ export async function runTurn(a: TurnArgs) {
     });
     if (!convo.length) convo.push({ role: "user", content: "(The owner just opened the chat. Start the conversation.)" });
 
-    const ctx: ToolContext = { db, agentId: agent.id, workspace: { currency: workspace.currency, timezone: workspace.timezone }, provenance, files, helper: skillMode ? session.skill_key : null, emit, changes, locked, suggestions };
-    const said = ordered.at(-1)?.role === "user" ? String(ordered.at(-1)!.content ?? "") : "";
+    const ctx: ToolContext = { db, agentId: agent.id, workspace: { currency: workspace.currency, timezone: workspace.timezone }, provenance, files, playbook, helper: skillMode ? session.skill_key : null, emit, changes, locked, suggestions };
     try {
       // The second round corrects what couldn't be saved; the third only says how it ended.
       for (let round = 0, problems = false; round < (problems ? 3 : 2); round++) {
@@ -186,7 +199,7 @@ export async function runTurn(a: TurnArgs) {
         }
         tried.push(...results.map((r) => `${r.tool}:${r.result.ok === false ? "no" : "ok"}`));
         problems = results.some(({ result }) => result.ok === false || result.rejected_not_from_owner?.length);
-        if (!problems && round === 0 && !changes.length && !locked.length && !suggestions.length && (forgotToSave(String(env.reply ?? ""), said, compactBlueprint(snapshot), sent.length) || (!sent.length && readable.some(numberOf)))) {
+        if (!problems && round === 0 && !changes.length && !locked.length && !suggestions.length && (forgotToSave(String(env.reply ?? ""), said, compactBlueprint(snapshot), sent.length) || (!sent.length && readable.some((d) => numberOf(d) && !d.digest.guide)))) {
           tried.push("reminded");
           convo.push({ role: "assistant", content: JSON.stringify(env) },
             { role: "user", content: "(System: no action was sent, so nothing is saved. If the owner's last message holds facts to save, reply again with the JSON object including the actions for all of them. If there is nothing to save, reply again without saying that something was saved.)" });
