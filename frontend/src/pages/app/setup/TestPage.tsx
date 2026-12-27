@@ -1,13 +1,14 @@
 import { useEffect, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { AnimatePresence, motion } from "framer-motion";
-import { ArrowUp, Loader2, Phone, RotateCcw, ShieldCheck } from "lucide-react";
+import { useQueryClient } from "@tanstack/react-query";
+import { ArrowRight, ArrowUp, Loader2, Phone, RotateCcw, ShieldCheck } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { callFunction } from "@/lib/supabase";
 import { cn } from "@/lib/utils";
-import { SetupShell } from "@/features/setup/SetupShell";
+import { SetupShell, setupPath } from "@/features/setup/SetupShell";
 import { useAgentKnowledge } from "@/features/knowledge/useAgentKnowledge";
 
 type Msg = { id: number; me: boolean; text: string; note?: string };
@@ -15,7 +16,7 @@ const SUGGESTIONS = ["Hi! What services do you offer?", "How much does it cost?"
 
 export default function TestPage() {
   const { id = "" } = useParams();
-  const navigate = useNavigate();
+  const navigate = useNavigate(), qc = useQueryClient();
   const { data: k } = useAgentKnowledge(id);
   const [msgs, setMsgs] = useState<Msg[]>([]);
   const [text, setText] = useState("");
@@ -37,14 +38,17 @@ export default function TestPage() {
       const r = await callFunction<{ reply: string; refused: boolean; actions: string[] }>("playground-chat", { agent_id: id, message: t });
       const note = r.refused ? "Off-topic → fixed reply" : r.actions.includes("handoff_to_human") ? "Would alert you on WhatsApp" : r.actions.includes("capture_lead") ? "Saved as a lead" : undefined;
       setMsgs((m) => [...m, { id: Date.now() + 1, me: false, text: r.reply, note }]);
+      void qc.invalidateQueries({ queryKey: ["tested", id] });
     } catch (e) { toast.error((e as Error).message); } finally { setBusy(false); }
   };
 
   return (
     <SetupShell
-      agentId={id} step="test" title="Try your agent"
+      agentId={id} step="test" title="Try her"
       description="Chat exactly like a customer would on WhatsApp. Nothing is sent to real customers."
-      footer={<Button size="lg" onClick={() => navigate(`/app/agents/${id}/connect`)}>Connect WhatsApp</Button>}
+      main={k?.agent.status === "live" || k?.agent.status === "paused"
+        ? <Button size="lg" onClick={() => navigate(`/app/agents/${id}`)}>Done</Button>
+        : <Button size="lg" onClick={() => navigate(setupPath(id, "live"))}>Continue<ArrowRight className="ml-1.5 h-4 w-4" /></Button>}
     >
       <div className="grid gap-6 lg:grid-cols-[1fr_300px]">
         <div className="overflow-hidden rounded-2xl border shadow-soft">
@@ -79,7 +83,7 @@ export default function TestPage() {
         <div className="space-y-4">
           <div className="rounded-2xl border bg-card p-5">
             <ShieldCheck className="h-5 w-5 text-brand-600" />
-            <p className="mt-3 font-semibold">It only says what you told it</p>
+            <p className="mt-3 font-semibold">She only says what you told her</p>
             <p className="mt-1 text-sm text-muted-foreground">Prices and times are checked against your information before each reply is sent. Unrelated questions get a polite fixed answer.</p>
           </div>
           <div className="rounded-2xl border bg-card p-5">

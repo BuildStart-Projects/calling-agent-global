@@ -15,8 +15,8 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/comp
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { CreditsPill } from "@/features/credits/CreditsPill";
 import { useAuth } from "@/features/auth/AuthProvider";
-import { useAgents } from "@/features/agents/useAgents";
-import { visibleNav, type AgentType, type NavItem } from "@/app/nav";
+import { everHadSkill, useAgents } from "@/features/agents/useAgents";
+import { visibleNav, type NavItem } from "@/app/nav";
 import { initials } from "@/lib/format";
 import { useNotifications } from "@/features/notifications/NotificationsPage";
 import { cn } from "@/lib/utils";
@@ -38,10 +38,7 @@ function ActiveLayout() {
   const [collapsed, setCollapsed] = useState(() => localStorage.getItem(COLLAPSE_KEY) === "1");
   const [moreOpen, setMoreOpen] = useState(false);
 
-  const items = useMemo(() => {
-    const types = new Set<AgentType>((agents ?? []).map((a) => a.type));
-    return visibleNav(types);
-  }, [agents]);
+  const items = useMemo(() => visibleNav((key) => (agents ?? []).some((a) => everHadSkill(a, key))), [agents]);
 
   const toggle = () => {
     setCollapsed((c) => {

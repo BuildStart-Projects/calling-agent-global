@@ -3,20 +3,22 @@
 export type Envelope = {
   reply?: string;
   actions?: Array<{ tool: string; args?: Record<string, unknown> }>;
-  question?: { text?: string; suggestions?: string[]; topic?: string } | null;
+  question?: { text?: string; suggestions?: string[]; topic?: string; why?: string } | null;
+  /** The owner agreed (true) or not (false) to replace the values they were just asked about. */
+  confirm_locked?: boolean | null;
   finish?: { summary?: string; defaults_applied?: string[]; recommended_next?: string[] } | null;
   off_topic?: boolean;
 };
 
-export const PROTOCOL = (actions: string, allowQuestion: boolean, allowFinish: boolean) => `
+export const PROTOCOL = (actions: string, allowQuestion: boolean, allowFinish: boolean, pending: string[] = []) => `
 OUTPUT FORMAT (MANDATORY)
 Reply with ONE JSON object and nothing else:
-{"reply": string, "actions": [{"tool": string, "args": object}], "question": {"text": string, "suggestions": [string], "topic": string} | null, "finish": {"summary": string, "defaults_applied": [string], "recommended_next": [string]} | null, "off_topic": boolean}
+{"reply": string, "actions": [{"tool": string, "args": object}], "question": {"text": string, "suggestions": [string], "topic": string, "why": string} | null, "finish": {"summary": string, "defaults_applied": [string], "recommended_next": [string]} | null, "off_topic": boolean${pending.length ? ', "confirm_locked": true | false | null' : ""}}
 - "reply": your short message to the owner (confirm what you saved). Do NOT put your question here.
 - "actions": the tools to run now (may be empty). Available actions:
 ${actions}
-- "question": ${allowQuestion ? "this is how you ask_question — exactly one question with 2–4 short suggestions, or null." : "must be null (no questions allowed now)."}
+- "question": ${allowQuestion ? "this is how you ask_question — exactly one question with 2–4 short suggestions, or null. \"why\": in one short sentence, how the answer helps the agent with customers, in the owner's language." : "must be null (no questions allowed now)."}
 - "finish": ${allowFinish ? "this is finish_onboarding — fill it when setup is complete or no questions remain, else null." : "must be null."}
 - "off_topic": true is decline_off_topic — set it when the request is unrelated (then reply, actions, question and finish are ignored).
-Use plain text in strings (no markdown). Never include anything outside the JSON object.`;
+${pending.length ? `- "confirm_locked": the owner was just asked whether to replace values they set themselves: ${pending.join(" · ")}. true if their last message says yes, false if it says no, null if it is about something else. Don't send an action for these values.\n` : ""}Use plain text in strings (no markdown). Never include anything outside the JSON object.`;
 

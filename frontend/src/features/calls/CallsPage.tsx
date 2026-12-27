@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { formatDistanceToNow, format } from "date-fns";
 import { AlertTriangle, Bot, Loader2, Pause, Phone, PhoneIncoming, PhoneMissed, PhoneOutgoing, Play, User } from "lucide-react";
@@ -11,6 +12,7 @@ import { useAuth } from "@/features/auth/AuthProvider";
 import { cn } from "@/lib/utils";
 import { OwnerContactButton } from "./OwnerContact";
 import { CallbackForCall, ScheduledCallbacks } from "./ScheduledCallbacks";
+import { CallResults } from "@/features/results/links";
 
 type Call = {
   id: string; direction: "inbound" | "outbound" | "auto-callback"; caller_number: string | null; started_at: string | null; duration_seconds: number;
@@ -33,7 +35,7 @@ export default function CallsPage() {
   const qc = useQueryClient();
   const [filter, setFilter] = useState<(typeof FILTERS)[number][0]>("all");
   const [channel, setChannel] = useState<"all" | "whatsapp" | "landline">("all");
-  const [open, setOpen] = useState<Call | null>(null);
+  const [open, setOpen] = useState<Call | null>(null), [params, setParams] = useSearchParams(), wanted = params.get("open");
   const { data, isLoading } = useQuery({
     queryKey: ["calls", workspace?.id],
     enabled: Boolean(workspace?.id),
@@ -48,6 +50,11 @@ export default function CallsPage() {
     const ch = supabase.channel("calls-live").on("postgres_changes", { event: "*", schema: "public", table: "calls", filter: `workspace_id=eq.${workspace.id}` }, () => qc.invalidateQueries({ queryKey: ["calls"] })).subscribe();
     return () => { supabase.removeChannel(ch); };
   }, [workspace?.id, qc]);
+  // A link from a contact opens one call, also one that is too old for the list.
+  useEffect(() => {
+    if (!wanted) return;
+    void supabase.from("calls").select("*, contact:contacts(name)").eq("id", wanted).maybeSingle().then(({ data: c }) => { if (c) setOpen(c as Call); setParams({}, { replace: true }); });
+  }, [wanted, setParams]);
   const hasLandline = useMemo(() => (data ?? []).some((c) => c.channel === "landline"), [data]);
   const rows = useMemo(() => (data ?? []).filter((c) => (filter === "all" || c.direction === filter) && (channel === "all" || (c.channel ?? "whatsapp") === channel)), [data, filter, channel]);
 
@@ -120,6 +127,7 @@ function CallDetail({ call }: { call: Call }) {
       </SheetHeader>
       <div className="mt-6 space-y-5">
         {call.engine_call_id && call.outcome === "callback_scheduled" && <CallbackForCall engineCallId={call.engine_call_id} />}
+        {call.engine_call_id && <CallResults engineCallId={call.engine_call_id} />}
         {call.summary && <div className="rounded-xl border bg-accent/50 p-4 text-sm"><p className="mb-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Summary</p>{call.summary}</div>}
         {call.flags?.length > 0 && (
           <div className="rounded-xl border border-warning/30 bg-warning/10 p-4 text-sm">

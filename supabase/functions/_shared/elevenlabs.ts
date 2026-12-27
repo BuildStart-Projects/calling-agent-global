@@ -8,7 +8,6 @@ import type { SupabaseClient } from "npm:@supabase/supabase-js@2";
 import { render, template } from "./templating.ts";
 import { sha256, type CompileContext } from "./compiler.ts";
 import type { AgentConfigPayload } from "./engine.ts";
-import { playbookFile } from "./sales-playbook.ts";
 import { annotateAround, annotateNumbers, annotateNumbersDeep, speakDigits } from "./sinhala-speech.ts";
 
 const API = "https://api.elevenlabs.io";
@@ -192,7 +191,7 @@ async function ensureDictionary(db: SupabaseClient, settings: ElevenLabsSettings
  * playbook stays as written; its amounts are listed after the prompt.
  */
 async function localPrompt(db: SupabaseClient, ctx: CompileContext, callingPrompt: string, language: string, sinhala: boolean): Promise<string> {
-  const ownFile = ctx.agent.type === "sales" ? playbookFile(ctx.blueprint)?.content ?? null : null;
+  const ownFile = ctx.skills.main.skill.playbook?.ownFile(ctx.blueprint) ?? null;
   const parts = [sinhala ? annotateAround(callingPrompt, ownFile) : callingPrompt];
   if (sinhala) parts.push((await template(db, "elevenlabs.sinhala_speech")).body);
   const rules = (await template(db, "elevenlabs.voice_output_rules")).body;

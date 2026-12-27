@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { formatDistanceToNow } from "date-fns";
 import { MessageCircle, Phone, Target } from "lucide-react";
@@ -10,9 +11,13 @@ import { EmptyState } from "@/components/common/EmptyState";
 import { supabase } from "@/lib/supabase";
 import { useAuth } from "@/features/auth/AuthProvider";
 import { cn } from "@/lib/utils";
+import { useAgents } from "@/features/agents/useAgents";
+import { ResultLink } from "@/features/results/links";
 import { StartCampaignButton } from "@/features/campaigns/StartCampaignDialog";
 
-type Lead = { id: string; intent: string; summary: string | null; details: Record<string, unknown> | null; status: "new" | "contacted" | "qualified" | "won" | "lost"; urgency: "low" | "normal" | "high"; source: string; created_at: string; contact_id: string | null; contact: { name: string | null; phone_e164: string | null } | null };
+type Lead = { id: string; intent: string; summary: string | null; details: Record<string, unknown> | null; status: "new" | "contacted" | "qualified" | "won" | "lost"; urgency: "low" | "normal" | "high"; source: string; created_at: string; contact_id: string | null; contact: { name: string | null; phone_e164: string | null } | null;
+  agent_id: string; booking: { id: string; ref: string; status: string } | null; order: { id: string; ref: string; status: string } | null;
+};
 const STAGES: Lead["status"][] = ["new", "contacted", "qualified", "won", "lost"];
 const URGENCY: Record<Lead["urgency"], string> = { high: "bg-destructive/10 text-destructive", normal: "bg-muted text-muted-foreground", low: "bg-muted text-muted-foreground" };
 
@@ -23,13 +28,17 @@ export default function LeadsPage() {
   const { data, isLoading } = useQuery({
     queryKey: ["leads", workspace?.id],
     enabled: Boolean(workspace?.id),
-    queryFn: async () => (await supabase.from("leads").select("*, contact:contacts(name,phone_e164)").eq("workspace_id", workspace!.id).eq("is_test", false).order("created_at", { ascending: false }).limit(300)).data as Lead[],
+    queryFn: async () => (await supabase.from("leads").select("*, contact:contacts(name,phone_e164), booking:bookings(id,ref,status), order:orders(id,ref,status)").eq("workspace_id", workspace!.id).eq("is_test", false).order("created_at", { ascending: false }).limit(300)).data as Lead[],
   });
   useEffect(() => {
     if (!workspace?.id) return;
     const ch = supabase.channel("leads-live").on("postgres_changes", { event: "*", schema: "public", table: "leads", filter: `workspace_id=eq.${workspace.id}` }, () => qc.invalidateQueries({ queryKey: ["leads"] })).subscribe();
     return () => { supabase.removeChannel(ch); };
   }, [workspace?.id, qc]);
+  const { data: agents } = useAgents(), agentName = (id: string) => ((agents?.length ?? 0) > 1 ? agents!.find((a) => a.id === id)?.name : undefined);
+  // "From a sales call" on an order or booking leads here: show that lead.
+  const [params] = useSearchParams(), wanted = params.get("open"), row = useRef<HTMLDivElement>(null);
+  useEffect(() => { if (wanted) { setStage("all"); row.current?.scrollIntoView({ block: "center" }); } }, [wanted, data]);
   const rows = (data ?? []).filter((l) => stage === "all" || l.status === stage);
   const update = async (l: Lead, status: Lead["status"]) => {
     const { error } = await supabase.from("leads").update({ status, ...(status === "contacted" ? { contacted_at: new Date().toISOString() } : {}) }).eq("id", l.id);
@@ -48,13 +57,15 @@ export default function LeadsPage() {
         {isLoading ? <Skeleton className="h-64 rounded-xl" /> : !rows.length ? <EmptyState icon={Target} title="No leads yet" description="When customers ask for quotes, visits or callbacks, your agent records them here." /> : (
           <div className="overflow-hidden rounded-xl border bg-card">
             {rows.map((l) => (
-              <div key={l.id} className="flex flex-col gap-3 border-b p-4 last:border-0 sm:flex-row sm:items-center">
+              <div key={l.id} ref={l.id === wanted ? row : undefined} className={cn("flex flex-col gap-3 border-b p-4 last:border-0 sm:flex-row sm:items-center", l.id === wanted && "bg-accent/60")}>
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="font-medium">{l.contact?.name ?? l.contact?.phone_e164 ?? "Customer"}</span>
                     <span className="rounded-full bg-accent px-2 py-0.5 text-xs capitalize text-accent-foreground">{l.intent.replace(/_/g, " ")}</span>
                     {l.urgency !== "normal" && <span className={cn("rounded-full px-2 py-0.5 text-xs capitalize", URGENCY[l.urgency])}>{l.urgency}</span>}
-                    <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">{l.source === "call" ? <Phone className="h-3 w-3" /> : <MessageCircle className="h-3 w-3" />}{formatDistanceToNow(new Date(l.created_at), { addSuffix: true })}</span>
+                    <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">{l.source === "call" ? <Phone className="h-3 w-3" /> : <MessageCircle className="h-3 w-3" />}{formatDistanceToNow(new Date(l.created_at), { addSuffix: true })}{agentName(l.agent_id) && ` · ${agentName(l.agent_id)}`}</span>
+                    {l.order && <ResultLink kind="order" id={l.order.id}>{l.status === "won" ? "Won · ordered" : "Ordered"} {l.order.ref}{l.order.status === "cancelled" ? " · cancelled" : ""}</ResultLink>}
+                    {l.booking && <ResultLink kind="booking" id={l.booking.id}>{l.status === "won" ? "Won · booked" : "Booked"} {l.booking.ref}{l.booking.status === "cancelled" ? " · cancelled" : ""}</ResultLink>}
                   </div>
                   {l.summary && <p className="mt-1 text-sm text-muted-foreground">{l.summary}</p>}
                   <LeadDetails details={l.details} />

@@ -1,15 +1,15 @@
 // Messaging Agent turn: JSON action protocol over the ai-generate transport, server-side tools, reply validator.
 import type { SupabaseClient } from "npm:@supabase/supabase-js@2";
 import { aiGenerate, addUsage, parseJsonObject, MODELS, type ChatMessage, type Usage } from "./llm.ts";
-import { toolsForType, runRuntimeTool, type RuntimeCtx } from "./runtime-tools.ts";
+import { runRuntimeTool, type RuntimeCtx } from "./runtime-tools.ts";
 import { validateReply, type ValidationIssue } from "./validator.ts";
 import { FIXED } from "./fixed-messages.ts";
-import { compileMessaging, loadCompileContext, knowledgeBlocks } from "./compiler.ts";
-import { playbookFile } from "./sales-playbook.ts";
+import { compileMessaging, loadCompileContext, knowledgeBlocks, promptCtx } from "./compiler.ts";
+import { chatTools } from "./skills/core-tools.ts";
 
 type Envelope = { reply?: string; actions?: Array<{ tool: string; args?: Record<string, unknown> }>; off_topic?: boolean };
 
-const PROTOCOL = (tools: ReturnType<typeof toolsForType>) => `
+const PROTOCOL = (tools: ReturnType<typeof chatTools>) => `
 OUTPUT FORMAT (MANDATORY)
 Reply with ONE JSON object and nothing else:
 {"reply": string, "actions": [{"tool": string, "args": object}], "off_topic": boolean}
@@ -64,15 +64,15 @@ export async function runMessagingTurn(p: {
   while (convo.length && convo[0]!.role !== "user") convo.shift();
   if (!convo.length) convo.push({ role: "user", content: "Hi" });
 
-  const tools = toolsForType(agent.type);
+  const tools = chatTools(ctx.skills, promptCtx(ctx));
   // Results of earlier actions (exact slot times, quote ids, booking refs) so follow-up turns use real values.
   const recentResults = p.history.slice(-8).flatMap((m) => m.tool_events ?? []).filter((e) => e.result).slice(-4);
   const resultsNote = recentResults.length ? `\nRESULTS OF YOUR PREVIOUS ACTIONS (use these exact values, e.g. start_iso / quote_id):\n${JSON.stringify(recentResults).slice(0, 4000)}` : "";
   const system = `${prompt}\n\n${contactCard}${resultsNote}\n${PROTOCOL(tools)}`;
   const customerText = p.history.filter((m) => m.direction === "in").map((m) => m.text ?? "").join("\n");
-  let allowed = [JSON.stringify(recentResultsFor(p.history)), kb.business_info_block, kb.hours_block, kb.catalog_block, kb.faq_block, kb.policies_block, kb.payment_block, agent.type === "sales" ? playbookFile(ctx.blueprint)?.content ?? "" : "", customerText, agent.handoff_phone_e164 ?? "", ctx.blueprint.business?.website ?? ""].join("\n");
+  let allowed = [JSON.stringify(recentResultsFor(p.history)), kb.business_info_block, kb.hours_block, kb.catalog_block, kb.faq_block, kb.policies_block, kb.payment_block, ctx.skills.main.skill.playbook?.ownFile(ctx.blueprint) ?? "", customerText, agent.handoff_phone_e164 ?? "", ctx.blueprint.business?.website ?? ""].join("\n");
 
-  const rctx: RuntimeCtx = { db, agent, workspaceId: p.workspace.id, contact: p.contact, conversationId: p.conversationId, channel: p.channel, sandbox: p.sandbox };
+  const rctx: RuntimeCtx = { db, agent, workspaceId: p.workspace.id, contact: p.contact, conversationId: p.conversationId, channel: p.channel, sandbox: p.sandbox, skills: ctx.skills };
   const events: MessagingTurnResult["events"] = [];
   let usage: Usage = { input_tokens: 0, output_tokens: 0, estimated: false };
   let reply = "";

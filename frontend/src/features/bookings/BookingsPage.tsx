@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { CalendarDays, ChevronLeft, ChevronRight, Clock, Loader2, MessageCircle, Pencil, Phone, Plus, Settings2 } from "lucide-react";
 import { toast } from "sonner";
@@ -16,14 +16,16 @@ import { useIsMobile } from "@/hooks/use-mobile";
 import { supabase } from "@/lib/supabase";
 import { addDays, dayKey, fmt, fromZoned, zoned } from "@/lib/tz";
 import { cn } from "@/lib/utils";
-import { useAgents } from "@/features/agents/useAgents";
+import { everHadSkill, hasSkill, useAgents, type AgentSummary } from "@/features/agents/useAgents";
+import { useAgentSetup } from "@/features/agents/useAgentSetup";
+import { CardSheet } from "@/features/knowledge/CardSheet";
+import { FromLead } from "@/features/results/links";
 import { useAgentKnowledge } from "@/features/knowledge/useAgentKnowledge";
-import { WeeklyHoursDialog } from "@/features/blueprint/sections";
 import { AutoConfirmSwitch, ConfirmAllButton, ConfirmByCallButton, ConfirmStatusBadge } from "@/features/confirm/ConfirmCall";
 import { CheckCircle2 } from "lucide-react";
 
 type Booking = {
-  id: string; ref: string; service_name: string | null; service_id: string | null; starts_at: string; ends_at: string;
+  id: string; agent_id: string; ref: string; service_name: string | null; service_id: string | null; starts_at: string; ends_at: string;
   status: "pending" | "confirmed" | "cancelled" | "completed" | "no_show"; source: string; customer_name: string | null;
   customer_phone: string | null; address: string | null; notes: string | null; is_test: boolean;
   contact_id: string | null; customer_confirmed_at: string | null; confirm_call_status: string | null;
@@ -41,17 +43,25 @@ const SOURCE_ICON: Record<string, typeof Phone> = { call: Phone, whatsapp: Messa
 
 export default function BookingsPage() {
   const { data: agents } = useAgents();
-  const bookingAgents = (agents ?? []).filter((a) => a.type === "booking");
+  // Also agents that took bookings before: their old bookings stay visible.
+  const bookingAgents = useMemo(() => (agents ?? []).filter((a) => everHadSkill(a, "booking")), [agents]);
+  const [params, setParams] = useSearchParams(), wanted = params.get("open"), [first, setFirst] = useState<Booking | null>(null);
+  useEffect(() => {
+    if (!wanted) return;
+    void supabase.from("bookings").select("*").eq("id", wanted).maybeSingle().then(({ data }) => { if (data) { setAgentId((data as Booking).agent_id); setFirst(data as Booking); } setParams({}, { replace: true }); });
+  }, [wanted, setParams]);
   const [agentId, setAgentId] = useState<string>();
   useEffect(() => { if (!agentId && bookingAgents[0]) setAgentId(bookingAgents[0].id); }, [bookingAgents, agentId]);
-  if (agents && !bookingAgents.length) return <div className="p-8"><EmptyState icon={CalendarDays} title="No booking agent yet" description="Create a Booking Agent to take appointments into your calendar." action={<Button asChild><Link to="/app/new">Create a Booking Agent</Link></Button>} /></div>;
-  return agentId ? <Calendar agentId={agentId} agents={bookingAgents} onAgent={setAgentId} /> : <div className="p-8"><Skeleton className="h-96 rounded-2xl" /></div>;
+  if (agents && !bookingAgents.length) return <div className="p-8"><EmptyState icon={CalendarDays} title="No bookings yet" description="Add the Bookings skill to an agent and she fills this calendar." action={<Button asChild><Link to={agents[0] ? `/app/agents/${agents[0].id}/skills` : "/app/new"}>{agents[0] ? "Add Bookings" : "Create an agent"}</Link></Button>} /></div>;
+  return agentId ? <Calendar agentId={agentId} agents={bookingAgents} onAgent={setAgentId} first={first?.agent_id === agentId ? first : null} /> : <div className="p-8"><Skeleton className="h-96 rounded-2xl" /></div>;
 }
 
-function Calendar({ agentId, agents, onAgent }: { agentId: string; agents: Array<{ id: string; name: string }>; onAgent: (id: string) => void }) {
+function Calendar({ agentId, agents, onAgent, first }: { agentId: string; agents: AgentSummary[]; onAgent: (id: string) => void; /** Opened from a link. */ first: Booking | null }) {
   const isMobile = useIsMobile();
   const qc = useQueryClient();
-  const { data: k } = useAgentKnowledge(agentId);
+  const { data: k } = useAgentKnowledge(agentId), { data: setup } = useAgentSetup(agentId);
+  // An agent that no longer books doesn't make confirmation calls either.
+  const agent = agents.find((a) => a.id === agentId), books = Boolean(agent && hasSkill(agent, "booking"));
   const tz = k?.bookingSettings?.timezone ?? "UTC";
   const [view, setView] = useState<View>("week");
   useEffect(() => { if (isMobile) setView("day"); }, [isMobile]);
@@ -61,6 +71,12 @@ function Calendar({ agentId, agents, onAgent }: { agentId: string; agents: Array
   const [openBooking, setOpenBooking] = useState<Booking | null>(null);
   const [newAt, setNewAt] = useState<Date | null | undefined>(undefined);
   const [hoursOpen, setHoursOpen] = useState(false);
+  const ready = Boolean(k);
+  useEffect(() => {
+    if (!first || !ready) return;
+    const z = zoned(new Date(first.starts_at), tz);
+    setAnchor({ y: z.y, m: z.m, d: z.d }); setShowCancelled(first.status === "cancelled"); setOpenBooking(first);
+  }, [first, ready, tz]);
 
   const range = useMemo(() => {
     if (view === "day") return { start: anchor, days: 1 };
@@ -76,7 +92,7 @@ function Calendar({ agentId, agents, onAgent }: { agentId: string; agents: Array
 
   const { data: bookings, isLoading } = useQuery({
     queryKey: ["bookings", agentId, fromUtc.toISOString(), toUtc.toISOString()],
-    queryFn: async () => (await supabase.from("bookings").select("*").eq("agent_id", agentId).gte("starts_at", fromUtc.toISOString()).lt("starts_at", toUtc.toISOString()).order("starts_at")).data as Booking[],
+    queryFn: async () => (await supabase.from("bookings").select("*").eq("agent_id", agentId).eq("is_test", false).gte("starts_at", fromUtc.toISOString()).lt("starts_at", toUtc.toISOString()).order("starts_at")).data as Booking[],
   });
   useEffect(() => {
     const ch = supabase.channel(`bookings-${agentId}`).on("postgres_changes", { event: "*", schema: "public", table: "bookings", filter: `agent_id=eq.${agentId}` }, () => qc.invalidateQueries({ queryKey: ["bookings", agentId] })).subscribe();
@@ -103,8 +119,8 @@ function Calendar({ agentId, agents, onAgent }: { agentId: string; agents: Array
         <h1 className="mr-2 text-lg font-semibold">Bookings</h1>
         {agents.length > 1 && <Select value={agentId} onValueChange={onAgent}><SelectTrigger className="h-9 w-44"><SelectValue /></SelectTrigger><SelectContent>{agents.map((a) => <SelectItem key={a.id} value={a.id}>{a.name}</SelectItem>)}</SelectContent></Select>}
         <div className="ml-auto flex flex-wrap items-center gap-2">
-          {k?.bookingSettings && <AutoConfirmSwitch key={agentId} agentId={agentId} value={k.bookingSettings.auto_confirm_calls ?? true} onChanged={() => qc.invalidateQueries({ queryKey: ["knowledge", agentId] })} />}
-          <ConfirmAllButton kind="booking" agentId={agentId} queuedCount={queuedCalls} />
+          {books && k?.bookingSettings && <AutoConfirmSwitch key={agentId} agentId={agentId} value={k.bookingSettings.auto_confirm_calls ?? true} onChanged={() => qc.invalidateQueries({ queryKey: ["knowledge", agentId] })} />}
+          {books && <ConfirmAllButton kind="booking" agentId={agentId} queuedCount={queuedCalls} />}
           <Button variant="outline" size="sm" onClick={() => setHoursOpen(true)}><Settings2 className="mr-1 h-4 w-4" /><span className="hidden sm:inline">Availability</span></Button>
           <Button size="sm" onClick={() => setNewAt(null)}><Plus className="mr-1 h-4 w-4" />New booking</Button>
         </div>
@@ -174,10 +190,10 @@ function Calendar({ agentId, agents, onAgent }: { agentId: string; agents: Array
       )}
 
       <Sheet open={Boolean(openBooking)} onOpenChange={(o) => !o && setOpenBooking(null)}>
-        <SheetContent className="w-full sm:max-w-md">{liveOpen && <BookingDetail booking={liveOpen} tz={tz} onDone={() => { setOpenBooking(null); qc.invalidateQueries({ queryKey: ["bookings", agentId] }); }} />}</SheetContent>
+        <SheetContent className="w-full sm:max-w-md">{liveOpen && <BookingDetail booking={liveOpen} tz={tz} books={books} onDone={() => { setOpenBooking(null); qc.invalidateQueries({ queryKey: ["bookings", agentId] }); }} />}</SheetContent>
       </Sheet>
-      {newAt !== undefined && k && <NewBookingDialog agentId={agentId} tz={tz} at={newAt} services={k.catalog.filter((c) => c.kind === "service")} onClose={() => setNewAt(undefined)} onSaved={() => qc.invalidateQueries({ queryKey: ["bookings", agentId] })} />}
-      {hoursOpen && k && <WeeklyHoursDialog k={k} onClose={() => setHoursOpen(false)} />}
+      {newAt !== undefined && k && <NewBookingDialog agentId={agentId} tz={tz} at={newAt} services={k.catalog.filter((c) => c.bookable)} onClose={() => setNewAt(undefined)} onSaved={() => qc.invalidateQueries({ queryKey: ["bookings", agentId] })} />}
+      <CardSheet k={k} skills={setup?.skills ?? []} open={hoursOpen ? { card: "booking_hours", skill: "booking" } : null} onClose={() => setHoursOpen(false)} />
     </div>
   );
 }
@@ -266,7 +282,7 @@ function DayAgenda({ day, bookings, tz, onOpen }: { day: { y: number; m: number;
   );
 }
 
-function BookingDetail({ booking: b, tz, onDone }: { booking: Booking; tz: string; onDone: () => void }) {
+function BookingDetail({ booking: b, tz, books, onDone }: { booking: Booking; tz: string; books: boolean; onDone: () => void }) {
   const [busy, setBusy] = useState<string | null>(null);
   const [newTime, setNewTime] = useState("");
   const setStatus = async (status: Booking["status"]) => {
@@ -289,8 +305,9 @@ function BookingDetail({ booking: b, tz, onDone }: { booking: Booking; tz: strin
       <SheetHeader>
         <SheetTitle className="flex items-center gap-2">{b.customer_name ?? "Customer"} <span className={cn("rounded-full px-2 py-0.5 text-xs font-medium", STATUS[b.status].chip)}>{STATUS[b.status].label}</span></SheetTitle>
         <p className="text-sm text-muted-foreground">{b.ref}{b.is_test && " · test booking"}</p>
+        <div><FromLead kind="booking" id={b.id} /></div>
       </SheetHeader>
-      {["confirmed", "pending"].includes(b.status) && !b.is_test && new Date(b.starts_at) > new Date() && (b.customer_phone || b.contact_id) && (
+      {books && ["confirmed", "pending"].includes(b.status) && !b.is_test && new Date(b.starts_at) > new Date() && (b.customer_phone || b.contact_id) && (
         <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border bg-muted/30 p-3">
           <span className="text-sm">{b.customer_confirmed_at ? <ConfirmStatusBadge status={b.confirm_call_status} confirmedAt={b.customer_confirmed_at} /> : b.confirm_call_status ? <ConfirmStatusBadge status={b.confirm_call_status} /> : <span className="text-muted-foreground">Not confirmed by the customer yet</span>}</span>
           <ConfirmByCallButton kind="booking" id={b.id} status={b.confirm_call_status} confirmedAt={b.customer_confirmed_at} />

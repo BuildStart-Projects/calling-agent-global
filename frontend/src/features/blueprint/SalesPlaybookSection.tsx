@@ -11,18 +11,24 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { MarkdownView } from "@/components/MarkdownView";
 import { callFunction } from "@/lib/supabase";
 import { cn } from "@/lib/utils";
+import { refreshAgent } from "@/features/agents/useAgentSetup";
+import { putBack } from "@/features/knowledge/useChanges";
 import type { Knowledge, NextStepAction, PlaybookFile, SalesPlaybook } from "@/features/knowledge/useAgentKnowledge";
 import { Section, SourceBadge } from "./fields";
 
-const NEXT_STEPS: Array<[NextStepAction, string]> = [
+export const NEXT_STEPS: Array<[NextStepAction, string]> = [
   ["pay", "Make the payment"], ["order", "Place an order"], ["register", "Register / sign up"], ["visit", "Visit us"],
   ["demo", "Book a demo"], ["callback", "Get a call back"], ["whatsapp_details", "Get details on WhatsApp"],
 ];
-const NEXT_STEP_LABEL = Object.fromEntries(NEXT_STEPS) as Record<NextStepAction, string>;
+export const NEXT_STEP_LABEL = Object.fromEntries(NEXT_STEPS) as Record<NextStepAction, string>;
 
 const EMPTY: SalesPlaybook = {
   customer_types: [{ name: "", how_to_spot: "", problems: [], pitch_points: [] }],
   discovery_questions: [], objections: [], proof: [], offer: null, next_step: { action: "callback", how: "" }, never_say: [],
+};
+
+const PART_TITLE: Record<PlaybookPart, string> = {
+  customer_types: "Customer types", discovery_questions: "Questions she asks", objections: "Handling doubts", proof: "Proof", offer: "Current offer", next_step: "Next step", never_say: "Never say",
 };
 
 const lines = (s: string) => s.split("\n").map((x) => x.trim()).filter(Boolean);
@@ -53,7 +59,7 @@ function UploadButton({ agentId, label, variant = "outline", disabled, onDone }:
   return (
     <>
       <input ref={input} type="file" accept=".md,.markdown,text/markdown" hidden aria-label="Playbook file" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) void upload(f); }} />
-      <Button size="sm" variant={variant} onClick={() => input.current?.click()} disabled={disabled || busy}>{busy ? <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" /> : <Upload className="mr-1 h-3.5 w-3.5" />}{label}</Button>
+      <Button type="button" size="sm" variant={variant} onClick={() => input.current?.click()} disabled={disabled || busy}>{busy ? <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" /> : <Upload className="mr-1 h-3.5 w-3.5" />}{label}</Button>
     </>
   );
 }
@@ -92,8 +98,8 @@ function UploadedPlaybook({ agentId, file, flashStamp, onDone }: { agentId: stri
         <MarkdownView text={file.content} />
         <div className="flex flex-wrap gap-2 border-t pt-3">
           <UploadButton agentId={agentId} label="Replace file" disabled={busy} onDone={onDone} />
-          <Button size="sm" variant="ghost" onClick={download}><Download className="mr-1 h-3.5 w-3.5" />Download</Button>
-          <Button size="sm" variant="ghost" onClick={() => setConfirm(true)} disabled={busy}>{busy ? <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" /> : <Trash2 className="mr-1 h-3.5 w-3.5" />}Remove</Button>
+          <Button type="button" size="sm" variant="ghost" onClick={download}><Download className="mr-1 h-3.5 w-3.5" />Download</Button>
+          <Button type="button" size="sm" variant="ghost" onClick={() => setConfirm(true)} disabled={busy}>{busy ? <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" /> : <Trash2 className="mr-1 h-3.5 w-3.5" />}Remove</Button>
         </div>
       </div>
       <AlertDialog open={confirm} onOpenChange={setConfirm}>
@@ -112,11 +118,14 @@ function UploadedPlaybook({ agentId, file, flashStamp, onDone }: { agentId: stri
   );
 }
 
-/** Sales agents: who the customers are, what to pitch to each, answers to doubts and the next step. */
-export function SalesPlaybookSection({ k, flashStamp }: { k: Knowledge; flashStamp?: number }) {
+/** One part of the playbook, edited on its own. */
+export type PlaybookPart = "customer_types" | "discovery_questions" | "objections" | "proof" | "offer" | "next_step" | "never_say";
+
+/** Sales: who the customers are, what to pitch to each, answers to doubts and the next step. With `part`, only that part. */
+export function SalesPlaybookSection({ k, part, onSaved, flashStamp }: { k: Knowledge; part?: PlaybookPart; onSaved?: () => void; flashStamp?: number }) {
   const qc = useQueryClient();
   const pb = k.blueprint.sales_playbook;
-  const [editing, setEditing] = useState<SalesPlaybook | null>(null);
+  const [editing, setEditing] = useState<SalesPlaybook | null>(() => (part && pb ? structuredClone({ ...EMPTY, ...pb }) : null));
   const [busy, setBusy] = useState<"save" | "approve" | "regenerate" | null>(null);
   const [confirmRedraft, setConfirmRedraft] = useState(false);
   const approved = pb?.meta?.status === "approved";
@@ -124,13 +133,16 @@ export function SalesPlaybookSection({ k, flashStamp }: { k: Knowledge; flashSta
   const run = async (kind: "save" | "approve" | "regenerate", playbook?: SalesPlaybook) => {
     setBusy(kind);
     try {
-      await callFunction("sales-playbook", kind === "regenerate"
+      const r = await callFunction<{ change_id?: string | null }>("sales-playbook", kind === "regenerate"
         ? { agent_id: k.agent.id, action: "regenerate" }
         : { agent_id: k.agent.id, action: "save", playbook, approve: kind === "approve" });
-      toast.success(kind === "regenerate" ? "New playbook drafted" : kind === "approve" ? "Playbook approved" : "Saved",
-        { description: kind === "regenerate" ? "Review it and approve when it looks right." : "Your agent uses this from the next conversation." });
+      toast.success(kind === "regenerate" ? "New playbook written" : kind === "approve" ? "Playbook approved" : "Saved", {
+        description: kind === "regenerate" ? "Read it and approve it when it looks right." : "Your agent uses this from the next conversation.", duration: 10_000,
+        ...(r.change_id ? { action: { label: "Undo", onClick: () => void putBack(qc, k.agent.id, r.change_id!) } } : {}),
+      });
       setEditing(null);
-      qc.invalidateQueries({ queryKey: ["knowledge", k.agent.id] });
+      refreshAgent(qc, k.agent.id);
+      onSaved?.();
     } catch (e) {
       toast.error((e as Error).message || "Something went wrong. Please try again.");
     } finally {
@@ -147,11 +159,11 @@ export function SalesPlaybookSection({ k, flashStamp }: { k: Knowledge; flashSta
     </div>
   );
 
-  const refresh = () => { setEditing(null); qc.invalidateQueries({ queryKey: ["knowledge", k.agent.id] }); };
+  const refresh = () => { setEditing(null); refreshAgent(qc, k.agent.id); };
   const file = k.blueprint.sales_playbook_file;
   if (file?.content) return <UploadedPlaybook agentId={k.agent.id} file={file} flashStamp={flashStamp} onDone={refresh} />;
 
-  if (editing) return <Editor value={editing} onChange={setEditing} busy={busy} onCancel={() => setEditing(null)} onSave={(p) => run("save", p)} onApprove={(p) => run("approve", p)} />;
+  if (editing) return <Editor part={part} value={editing} onChange={setEditing} busy={busy} onCancel={() => (part ? onSaved?.() : setEditing(null))} onSave={(p) => run("save", p)} onApprove={(p) => run("approve", p)} />;
 
   return (
     <div className="space-y-4">
@@ -160,8 +172,8 @@ export function SalesPlaybookSection({ k, flashStamp }: { k: Knowledge; flashSta
           <div className="space-y-3 text-sm text-muted-foreground">
             <p>Your agent uses this to understand each caller and pitch what fits them. It's drafted automatically from your business details after setup, or you can draft it now.</p>
             <div className="flex flex-wrap gap-2">
-              <Button size="sm" onClick={() => run("regenerate")} disabled={busy !== null}>{busy === "regenerate" ? <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="mr-1 h-3.5 w-3.5" />}Draft with AI</Button>
-              <Button size="sm" variant="outline" onClick={() => setEditing(structuredClone(EMPTY))}><Pencil className="mr-1 h-3.5 w-3.5" />Write it myself</Button>
+              <Button type="button" size="sm" onClick={() => run("regenerate")} disabled={busy !== null}>{busy === "regenerate" ? <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="mr-1 h-3.5 w-3.5" />}Draft with AI</Button>
+              <Button type="button" size="sm" variant="outline" onClick={() => setEditing(structuredClone(EMPTY))}><Pencil className="mr-1 h-3.5 w-3.5" />Write it myself</Button>
               <UploadButton agentId={k.agent.id} label="Upload .md file" disabled={busy !== null} onDone={refresh} />
             </div>
           </div>
@@ -190,9 +202,9 @@ export function SalesPlaybookSection({ k, flashStamp }: { k: Knowledge; flashSta
             <p><span className="text-xs font-medium text-muted-foreground">Next step: </span>{NEXT_STEP_LABEL[pb.next_step.action] ?? pb.next_step.action}{pb.next_step.how ? ` — ${pb.next_step.how}` : ""}</p>
             <List title="Never say" items={pb.never_say} />
             <div className="flex flex-wrap gap-2 border-t pt-3">
-              {!approved && <Button size="sm" onClick={() => run("approve", pb)} disabled={busy !== null}>{busy === "approve" ? <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" /> : <CheckCircle2 className="mr-1 h-3.5 w-3.5" />}Approve</Button>}
-              <Button size="sm" variant="outline" onClick={() => setEditing(structuredClone({ ...EMPTY, ...pb }))} disabled={busy !== null}><Pencil className="mr-1 h-3.5 w-3.5" />Edit</Button>
-              <Button size="sm" variant="ghost" onClick={() => setConfirmRedraft(true)} disabled={busy !== null}>{busy === "regenerate" ? <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="mr-1 h-3.5 w-3.5" />}Redraft with AI</Button>
+              {!approved && <Button type="button" size="sm" onClick={() => run("approve", pb)} disabled={busy !== null}>{busy === "approve" ? <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" /> : <CheckCircle2 className="mr-1 h-3.5 w-3.5" />}Approve</Button>}
+              <Button type="button" size="sm" variant="outline" onClick={() => setEditing(structuredClone({ ...EMPTY, ...pb }))} disabled={busy !== null}><Pencil className="mr-1 h-3.5 w-3.5" />Edit</Button>
+              <Button type="button" size="sm" variant="ghost" onClick={() => setConfirmRedraft(true)} disabled={busy !== null}>{busy === "regenerate" ? <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="mr-1 h-3.5 w-3.5" />}Redraft with AI</Button>
               <UploadButton agentId={k.agent.id} label="Upload .md file" variant="ghost" disabled={busy !== null} onDone={refresh} />
             </div>
           </div>
@@ -234,7 +246,8 @@ function LinesField({ label, hint, value, onChange, rows = 3 }: { label: string;
   );
 }
 
-function Editor({ value, onChange, busy, onCancel, onSave, onApprove }: {
+function Editor({ part, value, onChange, busy, onCancel, onSave, onApprove }: {
+  part?: PlaybookPart;
   value: SalesPlaybook; onChange: (v: SalesPlaybook) => void; busy: string | null;
   onCancel: () => void; onSave: (v: SalesPlaybook) => void; onApprove: (v: SalesPlaybook) => void;
 }) {
@@ -242,17 +255,18 @@ function Editor({ value, onChange, busy, onCancel, onSave, onApprove }: {
   const setType = (i: number, patch: Partial<SalesPlaybook["customer_types"][number]>) =>
     set({ customer_types: value.customer_types.map((t, j) => (j === i ? { ...t, ...patch } : t)) });
   const valid = value.customer_types.some((t) => t.name.trim() && t.pitch_points.length);
+  const show = (p: PlaybookPart) => !part || part === p;
 
   return (
-    <Section title="Edit sales playbook" action={<Button size="sm" variant="ghost" onClick={onCancel}><X className="mr-1 h-3.5 w-3.5" />Cancel</Button>}>
+    <Section title={part ? PART_TITLE[part] : "Edit sales playbook"} action={<Button type="button" size="sm" variant="ghost" onClick={onCancel}><X className="mr-1 h-3.5 w-3.5" />Cancel</Button>}>
       <div className="space-y-5 text-sm">
-        <div className="space-y-3">
+        {show("customer_types") && <div className="space-y-3">
           <p className="text-xs font-medium text-muted-foreground">Customer types (up to 5)</p>
           {value.customer_types.map((t, i) => (
             <div key={i} className="space-y-2 rounded-lg border p-3">
               <div className="flex items-center gap-2">
                 <Input placeholder="e.g. Parents of O/L students" value={t.name} onChange={(e) => setType(i, { name: e.target.value })} />
-                <Button size="icon" variant="ghost" aria-label="Remove customer type" onClick={() => set({ customer_types: value.customer_types.filter((_, j) => j !== i) })}><Trash2 className="h-4 w-4" /></Button>
+                <Button type="button" size="icon" variant="ghost" aria-label="Remove customer type" onClick={() => set({ customer_types: value.customer_types.filter((_, j) => j !== i) })}><Trash2 className="h-4 w-4" /></Button>
               </div>
               <Input placeholder="How to spot them (what they say or ask)" value={t.how_to_spot} onChange={(e) => setType(i, { how_to_spot: e.target.value })} />
               <LinesField label="Their problems" hint="one per line, up to 3" value={t.problems} onChange={(v) => setType(i, { problems: v })} rows={2} />
@@ -260,13 +274,13 @@ function Editor({ value, onChange, busy, onCancel, onSave, onApprove }: {
             </div>
           ))}
           {value.customer_types.length < 5 && (
-            <Button size="sm" variant="outline" onClick={() => set({ customer_types: [...value.customer_types, { name: "", how_to_spot: "", problems: [], pitch_points: [] }] })}><Plus className="mr-1 h-3.5 w-3.5" />Add customer type</Button>
+            <Button type="button" size="sm" variant="outline" onClick={() => set({ customer_types: [...value.customer_types, { name: "", how_to_spot: "", problems: [], pitch_points: [] }] })}><Plus className="mr-1 h-3.5 w-3.5" />Add customer type</Button>
           )}
-        </div>
+        </div>}
 
-        <LinesField label="Questions to understand the customer" hint="one per line, up to 5" value={value.discovery_questions} onChange={(v) => set({ discovery_questions: v })} />
+        {show("discovery_questions") && <LinesField label="Questions to understand the customer" hint="one per line, up to 5" value={value.discovery_questions} onChange={(v) => set({ discovery_questions: v })} />}
 
-        <div className="space-y-2">
+        {show("objections") && <div className="space-y-2">
           <p className="text-xs font-medium text-muted-foreground">Doubts and answers (up to 8)</p>
           {value.objections.map((o, i) => (
             <div key={i} className="flex items-start gap-2">
@@ -274,20 +288,20 @@ function Editor({ value, onChange, busy, onCancel, onSave, onApprove }: {
                 <Input placeholder="e.g. It's too expensive" value={o.objection} onChange={(e) => set({ objections: value.objections.map((x, j) => (j === i ? { ...x, objection: e.target.value } : x)) })} />
                 <Input placeholder="Your answer" value={o.answer} onChange={(e) => set({ objections: value.objections.map((x, j) => (j === i ? { ...x, answer: e.target.value } : x)) })} />
               </div>
-              <Button size="icon" variant="ghost" aria-label="Remove doubt" onClick={() => set({ objections: value.objections.filter((_, j) => j !== i) })}><Trash2 className="h-4 w-4" /></Button>
+              <Button type="button" size="icon" variant="ghost" aria-label="Remove doubt" onClick={() => set({ objections: value.objections.filter((_, j) => j !== i) })}><Trash2 className="h-4 w-4" /></Button>
             </div>
           ))}
-          {value.objections.length < 8 && <Button size="sm" variant="outline" onClick={() => set({ objections: [...value.objections, { objection: "", answer: "" }] })}><Plus className="mr-1 h-3.5 w-3.5" />Add doubt</Button>}
-        </div>
+          {value.objections.length < 8 && <Button type="button" size="sm" variant="outline" onClick={() => set({ objections: [...value.objections, { objection: "", answer: "" }] })}><Plus className="mr-1 h-3.5 w-3.5" />Add doubt</Button>}
+        </div>}
 
-        <LinesField label="Proof" hint="results, reviews, years in business — one per line" value={value.proof} onChange={(v) => set({ proof: v })} rows={2} />
+        {show("proof") && <LinesField label="Proof" hint="results, reviews, years in business — one per line" value={value.proof} onChange={(v) => set({ proof: v })} rows={2} />}
 
-        <div className="space-y-1">
+        {show("offer") && <div className="space-y-1">
           <Label className="text-xs">Current offer <span className="font-normal text-muted-foreground">(leave empty if none)</span></Label>
           <Input value={value.offer ?? ""} onChange={(e) => set({ offer: e.target.value || null })} />
-        </div>
+        </div>}
 
-        <div className="grid gap-2 sm:grid-cols-[200px_1fr]">
+        {show("next_step") && <div className="grid gap-2 sm:grid-cols-[200px_1fr]">
           <div className="space-y-1">
             <Label className="text-xs">Next step</Label>
             <Select value={value.next_step.action} onValueChange={(v) => set({ next_step: { ...value.next_step, action: v as NextStepAction } })}>
@@ -299,13 +313,13 @@ function Editor({ value, onChange, busy, onCancel, onSave, onApprove }: {
             <Label className="text-xs">How it works</Label>
             <Input placeholder="e.g. Pay by bank transfer and send the slip on WhatsApp" value={value.next_step.how} onChange={(e) => set({ next_step: { ...value.next_step, how: e.target.value } })} />
           </div>
-        </div>
+        </div>}
 
-        <LinesField label="Never say" hint="one per line" value={value.never_say} onChange={(v) => set({ never_say: v })} rows={2} />
+        {show("never_say") && <LinesField label="Never say" hint="one per line" value={value.never_say} onChange={(v) => set({ never_say: v })} rows={2} />}
 
         <div className={cn("flex flex-wrap gap-2 border-t pt-3")}>
-          <Button size="sm" onClick={() => onApprove(value)} disabled={!valid || busy !== null}>{busy === "approve" ? <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" /> : <CheckCircle2 className="mr-1 h-3.5 w-3.5" />}Save & approve</Button>
-          <Button size="sm" variant="outline" onClick={() => onSave(value)} disabled={!valid || busy !== null}>{busy === "save" && <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" />}Save</Button>
+          <Button type="button" size="sm" onClick={() => onApprove(value)} disabled={!valid || busy !== null}>{busy === "approve" ? <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" /> : <CheckCircle2 className="mr-1 h-3.5 w-3.5" />}Save & approve</Button>
+          <Button type="button" size="sm" variant="outline" onClick={() => onSave(value)} disabled={!valid || busy !== null}>{busy === "save" && <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" />}Save</Button>
           {!valid && <p className="self-center text-xs text-muted-foreground">Add at least one customer type with something to pitch.</p>}
         </div>
       </div>

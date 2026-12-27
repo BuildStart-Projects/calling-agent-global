@@ -4,6 +4,7 @@ import { z } from "npm:zod@3.25.76";
 import { serveHandler, HttpError, json, readJson } from "../_shared/http.ts";
 import { requireAgentAccess, requireUser, serviceClient } from "../_shared/supabase.ts";
 import { enforceRateLimit } from "../_shared/ratelimit.ts";
+import { agentsConfirming } from "../_shared/skills/registry.ts";
 import { enqueueBooking, enqueueOrder, setConfirmStatus } from "../_shared/confirmations.ts";
 
 const Body = z.discriminatedUnion("action", [
@@ -22,6 +23,7 @@ const REASONS: Record<string, string> = {
   too_soon: "The booking starts too soon to call about it.",
   test_booking: "Test bookings aren't called.",
   test_order: "Test orders aren't called.",
+  skill_off: "This agent no longer has the skill for this, so it doesn't make these calls.",
 };
 
 const BULK_DAYS = 7; // "Confirm all": bookings in the next 7 days, orders from the last 7 days
@@ -41,6 +43,7 @@ serveHandler("confirmation-calls", async (req) => {
       return json(req, { stopped: Boolean(open) });
     }
     await enforceRateLimit(db, `confirm-call:${user.id}`, 60, 3600, "Too many confirmation calls requested. Try again later.");
+    if (!(await agentsConfirming(db, body.kind, [item.agent_id])).has(item.agent_id)) throw new HttpError(400, "skill_off", REASONS.skill_off!);
     const r = body.kind === "booking" ? await enqueueBooking(db, item, "manual", { userId: user.id }) : await enqueueOrder(db, item, "manual", { userId: user.id });
     if (!r.ok) throw new HttpError(400, r.reason, REASONS[r.reason] ?? "This can't be confirmed by call.");
     return json(req, { queued: true, id: r.id, existing: Boolean(r.existing) });
@@ -77,7 +80,8 @@ serveHandler("confirmation-calls", async (req) => {
   const { data: items } = await q.limit(500);
   const { data: open } = await db.from("confirmation_calls").select("booking_id,order_id").eq("workspace_id", workspaceId).eq("kind", body.kind).in("status", ["queued", "calling"]);
   const openIds = new Set((open ?? []).map((o) => o.booking_id ?? o.order_id));
-  const candidates = (items ?? []).filter((i) => !openIds.has(i.id) && (i.customer_phone || i.contact_id));
+  const able = await agentsConfirming(db, body.kind, (items ?? []).map((i) => i.agent_id));
+  const candidates = (items ?? []).filter((i) => able.has(i.agent_id) && !openIds.has(i.id) && (i.customer_phone || i.contact_id));
 
   if (body.action === "preview_all") return json(req, { count: candidates.length, already_queued: openIds.size });
 

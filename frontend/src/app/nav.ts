@@ -3,14 +3,12 @@ import {
   CalendarDays, ShoppingBag, Target, type LucideIcon,
 } from "lucide-react";
 
-export type AgentType = "booking" | "sales" | "order";
-
 export type NavItem = {
   to: string;
   label: string;
   icon: LucideIcon;
-  /** Only show when the workspace has at least one agent of this type. */
-  requiresType?: AgentType;
+  /** Only shown when an agent has this skill, or had it before (then there can be old bookings or orders). */
+  skill?: string;
   /** Show in the mobile bottom tab bar. */
   mobileTab?: boolean;
   group: "main" | "modules" | "account";
@@ -22,9 +20,9 @@ export const NAV: NavItem[] = [
   { to: "/app/calls", label: "Calls", icon: Phone, group: "main", mobileTab: true },
   { to: "/app/campaigns", label: "Campaigns", icon: Megaphone, group: "main", mobileTab: true },
   { to: "/app/knowledge", label: "Knowledge", icon: BookOpen, group: "main" },
-  { to: "/app/bookings", label: "Bookings", icon: CalendarDays, group: "modules", requiresType: "booking" },
-  { to: "/app/orders", label: "Orders", icon: ShoppingBag, group: "modules", requiresType: "order" },
-  { to: "/app/leads", label: "Leads", icon: Target, group: "modules", requiresType: "sales" },
+  { to: "/app/bookings", label: "Bookings", icon: CalendarDays, group: "modules", skill: "booking" },
+  { to: "/app/orders", label: "Orders", icon: ShoppingBag, group: "modules", skill: "order" },
+  { to: "/app/leads", label: "Leads", icon: Target, group: "modules" },
   { to: "/app/contacts", label: "Contacts", icon: Users, group: "modules" },
   { to: "/app/agents", label: "Agents", icon: Bot, group: "modules" },
   { to: "/app/usage", label: "Usage", icon: Gauge, group: "account" },
@@ -32,10 +30,4 @@ export const NAV: NavItem[] = [
   { to: "/app/settings", label: "Settings", icon: Settings, group: "account" },
 ];
 
-export function visibleNav(agentTypes: Set<AgentType>, hasLeads = false): NavItem[] {
-  return NAV.filter((i) => {
-    if (!i.requiresType) return true;
-    if (i.requiresType === "sales" && hasLeads) return true;
-    return agentTypes.has(i.requiresType);
-  });
-}
+export const visibleNav = (hasSkill: (key: string) => boolean): NavItem[] => NAV.filter((i) => !i.skill || hasSkill(i.skill));

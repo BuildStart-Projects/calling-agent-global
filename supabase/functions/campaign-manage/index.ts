@@ -8,6 +8,7 @@ import { requireGate } from "../_shared/entitlements.ts";
 import { render, template } from "../_shared/templating.ts";
 import { landlineFor } from "../_shared/landline.ts";
 import { agentProfile, fillVars, firstName, normalizePhone, platformSetting, quickAudience, renderCampaignContext, type AudienceRow, type QuickType, type Schedule } from "../_shared/campaigns.ts";
+import { loadAgentSkills, missingCampaignSkill } from "../_shared/skills/registry.ts";
 import { spokenStyleNotes } from "../_shared/spoken-style.ts";
 
 const QUICK = ["leads_24h", "missed_callers", "confirm_tomorrow", "retry_no_answers", "win_back", "follow_up_inquiries", "feedback"] as const;
@@ -67,8 +68,8 @@ serveHandler("campaign-manage", async (req) => {
 
   switch (body.action) {
     case "draft": {
-      if (agent.type === "messaging") throw new HttpError(400, "no_calling", "This agent doesn't make calls.");
       const goal = body.quick ? QUICK_GOAL[body.quick] : body.goal_type;
+      await requireSkillFor(goal);
       if (body.channel === "landline") await requireLandline();
       const baseSchedule = { ...DEFAULT_SCHEDULE, daily_cap: (await platformSetting(db, "campaign_safety", { default_daily_cap: 80 })).default_daily_cap };
       const { data: c, error } = await db.from("campaigns").insert({
@@ -127,6 +128,7 @@ serveHandler("campaign-manage", async (req) => {
       const flags = await platformSetting(db, "feature_flags", { campaigns_live: false });
       if (!flags.campaigns_live) throw new HttpError(403, "campaigns_disabled", "Campaign calling isn't enabled on this platform yet.");
       if (!user.email_confirmed_at) throw new HttpError(403, "email_unverified", "Verify your email before launching a campaign.");
+      await requireSkillFor(campaign!.goal_type);
       if (campaign!.channel === "landline") await requireLandline(true);
       else if (agent.wa_status !== "connected") throw new HttpError(409, "not_connected", "Connect WhatsApp before launching.");
       if (agent.status !== "live") throw new HttpError(409, "agent_not_live", "Put your agent live before launching.");
@@ -152,6 +154,7 @@ serveHandler("campaign-manage", async (req) => {
     }
     case "resume": {
       if (campaign!.status !== "paused") throw new HttpError(409, "not_paused", "Campaign isn't paused.");
+      await requireSkillFor(campaign!.goal_type);
       if (campaign!.channel === "landline") await requireLandline(true);
       else if (agent.wa_status !== "connected") throw new HttpError(409, "not_connected", "Reconnect WhatsApp first.");
       await requireGate(db, workspace.id, "dial", 1, "Top up to resume.");
@@ -171,6 +174,12 @@ serveHandler("campaign-manage", async (req) => {
   }
 
   // ───────── helpers (closures over agent/profile) ─────────
+  /** Some campaigns belong to a skill (confirming bookings needs Bookings). */
+  async function requireSkillFor(goal: string) {
+    const missing = missingCampaignSkill(await loadAgentSkills(db, agent.id), goal);
+    if (missing) throw new HttpError(409, "skill_off", `This campaign needs the ${missing.name} skill, which is off for this agent.`);
+  }
+
   /** Landline campaigns need the package's landline (§7.5); with forThisAgent, the line must also answer for this agent. */
   async function requireLandline(forThisAgent = false) {
     const { line, reason } = await landlineFor(db, agent.workspace_id);

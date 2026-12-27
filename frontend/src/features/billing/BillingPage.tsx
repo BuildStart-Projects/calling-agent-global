@@ -18,7 +18,7 @@ import { useCanBuyTopup } from "./useCanBuyTopup";
 import { Lock } from "lucide-react";
 
 type Sub = { status: string; current_period_end: string | null; cancel_at_period_end: boolean; pending_plan_id: string | null };
-const KIND_LABEL: Record<string, string> = { calling: "Calling Agent", messaging: "Messaging Agent", orchestrator: "Orchestrator (setup)" };
+const KIND_LABEL: Record<string, string> = { calling: "Calling Agent", messaging: "Messaging Agent", orchestrator: "Setup chat" };
 const REASON_LABEL: Record<string, string> = { plan_grant: "Monthly credits", plan_expiry: "Unused monthly credits expired", topup: "Top-up", topup_expiry: "Top-up expired", bonus: "Bonus", usage: "Usage", admin_adjust: "Adjustment by BuildStart", refund_clawback: "Refund", debt_settled: "Balance settled" };
 const money = (minor: number, cur = "USD") => new Intl.NumberFormat(undefined, { style: "currency", currency: cur.toUpperCase(), maximumFractionDigits: minor % 100 ? 2 : 0 }).format(minor / 100);
 const cr = (n: number) => new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 }).format(Number(n ?? 0));

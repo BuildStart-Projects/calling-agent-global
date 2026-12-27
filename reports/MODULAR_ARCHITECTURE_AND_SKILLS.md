@@ -919,48 +919,70 @@ Stored in `agent_blueprints.data.pricing.discount`:
 
 Build in this order: **A → 0 → 1 → 2 → 4 → 3a → 3b → 5.** Phase 4 comes before the screens because the Teach step needs the per-skill questions.
 
+> **Status, 2026-12-24:** the code of phases 0 to 5 is finished and tested on this computer. **Nothing is deployed yet**, and no paid AI run or test call was done. Migrations: `20261224000041` to `20261224000044`. All offline checks: `./tools/test.sh`.
+>
+> The whole path was also clicked through in a browser, against a local copy of the database and the real edge functions: a new user went live **with the AI switched off**, and on a live agent a skill was added, switched on, switched off and put back.
+>
+> **M6 is not in `supabase/migrations/`.** It waits in `supabase/after_deploy/`, because the old functions and dashboard stop working after it. Move it to `supabase/migrations/` and run it last, after a database backup.
+>
+> **Phase A is not built**, except: a name field when creating an agent, renaming on the agent page, and the agent's name in the Orders and Leads lists and the contact timeline when there is more than one agent.
+>
+> Small differences from the text above:
+> - `bookable` and `orderable` have no fixed default. The database fills them in for new items from the agent's skills and the item's duration.
+> - `agent-skills` also has `status`, `set_items` and `save_discount`. `suggest` powers "Describe your business".
+> - An agent can only record results that belong to its skills. A Sales agent without helpers no longer has "booked" and "ordered". This is the only change for agents with one skill.
+> - A booking confirmation campaign now needs the Bookings skill.
+> - New agents are made with the database function `new_agent`, which accepts any skill that has a main text. `create_agent` goes away with M6.
+> - A helper that is ready switches on at go-live, or when the prompt is built. On a live agent the owner switches it on.
+> - The setup path is for agents that have never been live. After that, the same steps are tabs on the agent page. Old addresses still work.
+> - The words "she" and "her" are used for the agent on the new screens.
+
 **A. Agent names and agent selector**
 - [ ] M1, automatic name, rename ✎, colour, one-time rename, "this business" instead of the agent name
 - [ ] Agent selector, agent column, filter chip, `?agent=`, combined calendar
 - Done when: two agents in one account can be told apart on every Business page, and with one agent nothing looks different
 
 **0. Safety net**
-- [ ] Save every agent's calling prompt, chat prompt and tool list as the reference. It holds business data, so it stays **outside git**
-- [ ] Repository tests with 6 made-up agents: each type, local and global
-- [ ] Conversation test set, baseline run (OpenRouter, only after your OK)
+- [x] Save every agent's calling prompt, chat prompt and tool list as the reference. It holds business data, so it stays **outside git**
+- [x] Repository tests with 6 made-up agents: each type, local and global
+- [x] Conversation test set (`tools/conversation-test`, 52 moments)
+- [ ] Baseline run (OpenRouter, only after your OK)
 - Done when: one command shows every difference from the reference
 
 **1. Skills inside, same outside**
-- [ ] M2, the registry, three skill folders, `loadAgentSkills`
-- [ ] Compiler, tools, chat agent, ElevenLabs layer and playbook read skills
-- [ ] `agents.type` kept equal to the main skill
+- [x] M2, the registry, three skill folders, `loadAgentSkills`
+- [x] Compiler, tools, chat agent, ElevenLabs layer and playbook read skills
+- [x] `agents.type` kept equal to the main skill
 - Done when: the difference from the reference is **empty**, and all existing tests pass
 
 **2. Main and helper**
-- [ ] M3, new prompt keys, helper texts, `next_step_done_now`, separate hours, catalogue flags
-- [ ] Discount rule in the prompt, chat check and `quote_order`
-- [ ] Automatic confirmations for helpers, results from skills, rules for switching a skill off
-- [ ] `agent-skills` function with all combination checks
+- [x] M3, new prompt keys, helper texts, `next_step_done_now`, separate hours, catalogue flags
+- [x] Discount rule in the prompt, chat check and `quote_order`
+- [x] Automatic confirmations for helpers, results from skills, rules for switching a skill off
+- [x] `agent-skills` function with all combination checks
+- [ ] Deploy (after your OK), quality run of the conversation test set, and the test call
 - Done when: the 8 combinations pass section 6 on calls and chat, local and global. A test call books a visit on a Sales agent
 
 **4. Setup chat per skill**
-- [ ] M4, `skill.<key>.setup`, `orchestrator.mode.skill`, question limits, confirmation for locked values
+- [x] M4, `skill.<key>.setup`, `orchestrator.mode.skill`, question limits, confirmation for locked values
 - Done when: each combination is asked only its own questions, and adding a skill asks at most 3
 
 **3a. Guided setup**
-- [ ] `changes` and `skill_key` from M5, `agent-change`, Undo, live status in receipts
-- [ ] Required and recommended setup, `finish_setup`, standard texts, all-or-nothing go-live
-- [ ] The 5 steps, Skills screen, cards and side sheets, suggestions from files, AI-down state
+- [x] `changes` and `skill_key` from M5, `agent-change`, Undo, live status in receipts
+- [x] Required and recommended setup, `finish_setup`, standard texts, all-or-nothing go-live
+- [x] The 5 steps, Skills screen, cards and side sheets, suggestions from files, AI-down state
 - Done when: a new user goes live **with the AI switched off**, and a missing requirement stops go-live on the server too
 
 **3b. Agent page and changes**
-- [ ] The rest of M5: links and result labels
-- [ ] Agent page, skill map, add-skill flow, "+ Add" menu, History with Restore, discount card, contact timeline
-- [ ] Confirmation dialog for bigger changes on a live agent (no draft bar yet)
+- [x] The rest of M5: links and result labels
+- [x] Agent page, skill map, add-skill flow, "+ Add" menu, History with Restore, discount card, contact timeline
+- [x] Confirmation dialog for bigger changes on a live agent (no draft bar yet)
 - Done when: Bookings can be added to a live Sales agent, used on a test call, switched off and restored, without our help
 
 **5. Clean-up**
-- [ ] M6, old templates switched off (not deleted), all type checks gone, dummy skill test, "how to add a skill" guide
+- [x] All type checks gone from the code, dummy skill test, guide: `reports/HOW_TO_ADD_A_SKILL.md`
+- [x] M6 written and tested, old templates switched off (not deleted)
+- [ ] Run M6 on supabase3, last, after a backup and your OK
 - Done when: searching the code for the agent type finds nothing, and the dummy skill works without a core change
 
 **In every phase**

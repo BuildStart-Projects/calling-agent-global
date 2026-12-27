@@ -22,14 +22,14 @@ const AuthCallbackPage = lazy(() => import("@/pages/auth/AuthCallbackPage"));
 const DashboardPage = lazy(() => import("@/pages/app/DashboardPage"));
 const NewAgentPage = lazy(() => import("@/pages/app/NewAgentPage"));
 const ModulePage = lazy(() => import("@/pages/app/ModulePage"));
-const BuilderPage = lazy(() => import("@/pages/app/BuilderPage"));
 const KnowledgePage = lazy(() => import("@/pages/app/KnowledgePage"));
-const SetupStepPage = lazy(() => import("@/pages/app/SetupStepPage"));
-const VoicePage = lazy(() => import("@/pages/app/setup/VoicePage"));
-const MessagingPage = lazy(() => import("@/pages/app/setup/MessagingPage"));
-const HandoffPage = lazy(() => import("@/pages/app/setup/HandoffPage"));
+const AgentPage = lazy(() => import("@/pages/app/agent/AgentPage"));
+const SkillsStep = lazy(() => import("@/pages/app/setup/SkillsStep"));
+const TeachStep = lazy(() => import("@/pages/app/setup/TeachStep"));
+const VoiceStep = lazy(() => import("@/pages/app/setup/VoiceStep"));
 const TestPage = lazy(() => import("@/pages/app/setup/TestPage"));
-const ConnectPage = lazy(() => import("@/pages/app/setup/ConnectPage"));
+const LiveStep = lazy(() => import("@/pages/app/setup/LiveStep"));
+const SetupEntry = lazy(() => import("@/pages/app/setup/SetupEntry"));
 const CallsPage = lazy(() => import("@/features/calls/CallsPage"));
 const InboxPage = lazy(() => import("@/features/inbox/InboxPage"));
 const ContactsPage = lazy(() => import("@/features/contacts/ContactsPage"));
@@ -104,14 +104,18 @@ export default function App() {
                   <Route path="/app" element={<AppLayout />}>
                     <Route index element={<DashboardPage />} />
                     <Route path="new" element={<NewAgentPage />} />
-                    <Route path="agents/:id" element={<Navigate to="voice" replace />} />
-                    <Route path="agents/:id/build" element={<BuilderPage />} />
-                    <Route path="agents/:id/voice" element={<VoicePage />} />
-                    <Route path="agents/:id/messaging" element={<MessagingPage />} />
-                    <Route path="agents/:id/handoff" element={<HandoffPage />} />
-                    <Route path="agents/:id/test" element={<TestPage />} />
-                    <Route path="agents/:id/connect" element={<ConnectPage />} />
-                    <Route path="agents/:id/:step" element={<SetupStepPage />} />
+                    <Route path="agents/:id/setup" element={<SetupEntry />} />
+                    <Route path="agents/:id/setup/skills" element={<SetupEntry instead="skills"><SkillsStep /></SetupEntry>} />
+                    <Route path="agents/:id/setup/teach" element={<SetupEntry instead="knowledge"><TeachStep /></SetupEntry>} />
+                    <Route path="agents/:id/setup/voice" element={<SetupEntry instead="voice"><VoiceStep /></SetupEntry>} />
+                    <Route path="agents/:id/setup/test" element={<TestPage />} />
+                    <Route path="agents/:id/setup/live" element={<SetupEntry instead="connect"><LiveStep /></SetupEntry>} />
+                    {/* Addresses from before setup had 5 steps (old notifications and bookmarks). */}
+                    <Route path="agents/:id/build" element={<Navigate to="../setup/teach" relative="path" replace />} />
+                    <Route path="agents/:id/messaging" element={<Navigate to="../knowledge?card=whatsapp" relative="path" replace />} />
+                    <Route path="agents/:id/handoff" element={<Navigate to="../knowledge?card=handoff" relative="path" replace />} />
+                    <Route path="agents/:id/test" element={<Navigate to="../setup/test" relative="path" replace />} />
+                    <Route path="agents/:id/:tab?" element={<AgentPage />} />
                     <Route path="agents" element={<AgentsPage />} />
                     <Route path="calls" element={<CallsPage />} />
                     <Route path="inbox" element={<InboxPage />} />

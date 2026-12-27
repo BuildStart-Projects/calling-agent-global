@@ -51,7 +51,7 @@ serveHandler("account", async (req, { requestId }) => {
 
     case "export": {
       const [agents, contacts, leads, bookings, orders, calls, campaigns] = await Promise.all([
-        db.from("agents").select("id,name,type,status,industry_key,wa_phone,handoff_phone_e164,created_at").eq("workspace_id", ws.id),
+        db.from("agents").select("id,name,skills:agent_skills(skill_key,role,enabled,settings),status,industry_key,wa_phone,handoff_phone_e164,created_at").eq("workspace_id", ws.id),
         db.from("contacts").select("id,name,push_name,phone_e164,tags,notes,source,do_not_contact,first_seen_at,last_seen_at").eq("workspace_id", ws.id).limit(50_000),
         db.from("leads").select("id,agent_id,contact_id,intent,summary,details,status,urgency,source,created_at").eq("workspace_id", ws.id).eq("is_test", false).limit(50_000),
         db.from("bookings").select("*").eq("workspace_id", ws.id).limit(50_000),

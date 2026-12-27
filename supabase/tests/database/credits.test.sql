@@ -41,12 +41,12 @@ select is(public.wallet_total((select id from ws)), 40.0000::numeric, 'next gran
 update public.credit_lots set expires_at = now() - interval '1 second' where workspace_id = (select id from ws) and kind = 'topup' and source_ref = 'pi_test2';
 select ok(public.expire_lots() >= 1, 'expire_lots sweeps expired lots');
 
--- Agent limit (Pro = 3) enforced by create_agent.
+-- Agent limit (Pro = 3) enforced by new_agent.
 set local role authenticated;
 set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","role":"authenticated"}';
 set local request.jwt.claim.sub = '11111111-1111-1111-1111-111111111111';
-select public.create_agent('booking'); select public.create_agent('order'); select public.create_agent('inquiry');
-select throws_ok($$ select public.create_agent('booking') $$, 'agent_limit_reached', 'fourth agent blocked on Pro');
+select public.new_agent('booking'); select public.new_agent('order'); select public.new_agent('sales');
+select throws_ok($$ select public.new_agent('booking') $$, 'agent_limit_reached', 'fourth agent blocked on Pro');
 
 select * from finish();
 rollback;

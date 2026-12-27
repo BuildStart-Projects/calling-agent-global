@@ -1,7 +1,8 @@
 // Orchestrator tools: declarations (Gemini functionDeclarations) + validated executors.
 import { z } from "npm:zod@3.25.76";
 import type { SupabaseClient } from "npm:@supabase/supabase-js@2";
-import { mergePatch } from "./blueprint.ts";
+import { applyChanges, type Change, type ChangeInput, type LockedChange } from "./agent-changes.ts";
+import { SKILLS } from "./skills/registry.ts";
 import { Provenance } from "./provenance.ts";
 
 const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
@@ -92,7 +93,7 @@ export const ORCHESTRATOR_TOOLS: Record<string, ToolSpec> = {
   },
   set_availability: {
     name: "set_availability",
-    description: "Set when customers can book (booking agents only).",
+    description: "Set when customers can book.",
     parameters: {
       type: "object",
       properties: {
@@ -107,6 +108,21 @@ export const ORCHESTRATOR_TOOLS: Record<string, ToolSpec> = {
       },
     },
   },
+  set_discount: {
+    name: "set_discount",
+    description: "Save the largest discount she may give and when. Only what the owner stated. Without one she never gives a discount.",
+    parameters: {
+      type: "object",
+      properties: {
+        type: { type: "string", enum: ["percent", "amount"], description: "percent of the price, or an amount per item" },
+        value: { type: "number", description: "e.g. 5 for 5%, or the amount in major units" },
+        when: { type: "array", items: { type: "string", enum: ["paid_in_full", "min_qty"] }, description: "All conditions the owner named; empty when it's whenever the customer asks" },
+        min_qty: { type: "integer", description: "With min_qty: how many they must buy" },
+        refuse_line: str("What to say when they push for more, if the owner gave words for it"),
+        remove: { type: "boolean", description: "True: no discounts any more" },
+      },
+    },
+  },
   set_handoff_phone: {
     name: "set_handoff_phone",
     description: "Save the phone number that should get a WhatsApp alert when a customer asks for a human.",
@@ -114,7 +130,7 @@ export const ORCHESTRATOR_TOOLS: Record<string, ToolSpec> = {
   },
   save_sales_notes: {
     name: "save_sales_notes",
-    description: "Sales agents only: save what the owner says about their customers and how they sell. Use the owner's own facts; only include fields you are changing.",
+    description: "Save what the owner says about their customers and how they sell. Use the owner's own facts; only include fields you are changing.",
     parameters: {
       type: "object",
       properties: {
@@ -179,18 +195,37 @@ const catalogItem = z.object({
   remove: z.boolean().optional(),
 });
 
-export type ToolEvent = { type: "blueprint_patch"; path: string; value?: unknown; source: "ai" | "document" } | { type: "skipped_locked"; path: string };
+/** What happened in one turn, for the page and the saved message. */
+export type ToolEvent = { type: "blueprint_patch"; path: string; source: "ai" | "document" };
+/** Something found in a file: saved only when the owner adds it. */
+export type Suggestion = { input: ChangeInput; label: string; text: string };
 
 export type ToolContext = {
   db: SupabaseClient;
-  agent: { id: string; type: "booking" | "sales" | "order"; wa_phone: string | null };
+  agentId: string;
   workspace: { currency: string; timezone: string };
   provenance: Provenance;
   source: "ai" | "document";
   emit: (e: ToolEvent) => void;
+  /** Collected during the turn. */
+  changes: Change[];
+  locked: LockedChange[];
+  suggestions: Suggestion[];
 };
 
 type Result = Record<string, unknown>;
+/** Actions that aren't about saving something. */
+export const TALK_TOOLS = ["ask_question", "finish_onboarding", "decline_off_topic"];
+
+/** The actions this chat may use: the general ones, plus those of the skills it is about. */
+export function setupActions(skillKeys: string[], onlySkill = false): string[] {
+  const bySkill = new Map(SKILLS.flatMap((s) => (s.setupTools ?? []).map((t) => [t, s.key] as const)));
+  return Object.keys(ORCHESTRATOR_TOOLS).filter((n) => {
+    if (TALK_TOOLS.includes(n)) return false;
+    if (bySkill.has(n)) return skillKeys.includes(bySkill.get(n)!);
+    return !onlySkill || !["set_handoff_phone", "set_calling_greeting"].includes(n);
+  });
+}
 
 export async function runOrchestratorTool(name: string, args: Record<string, unknown>, ctx: ToolContext): Promise<Result> {
   switch (name) {
@@ -198,6 +233,7 @@ export async function runOrchestratorTool(name: string, args: Record<string, unk
     case "upsert_catalog_items": return upsertCatalog(args, ctx);
     case "upsert_faqs": return upsertFaqs(args, ctx);
     case "set_availability": return setAvailability(args, ctx);
+    case "set_discount": return setDiscount(args, ctx);
     case "set_handoff_phone": return setHandoff(args, ctx);
     case "save_sales_notes": return saveSalesNotes(args, ctx);
     case "set_calling_greeting": return setCallingGreeting(args, ctx);
@@ -205,22 +241,65 @@ export async function runOrchestratorTool(name: string, args: Record<string, unk
   }
 }
 
-async function loadBlueprint(ctx: ToolContext) {
-  const { data } = await ctx.db.from("agent_blueprints").select("data,field_meta,version").eq("agent_id", ctx.agent.id).single();
-  return data as { data: Record<string, unknown>; field_meta: Record<string, { locked?: boolean }>; version: number };
+/** Which card of the page a change belongs to. */
+const pathOf = (c: { target: string; key: string }) => {
+  switch (c.target) {
+    case "field": return c.key;
+    case "item": return `catalog.${c.key}`;
+    case "faq": return "faqs";
+    case "booking_hours": return "availability.weekly";
+    case "day_off": return "availability.days_off";
+    case "booking_rules": return "availability.settings";
+    case "channel": return c.key;
+    default: return c.target;
+  }
+};
+
+/** Saves (or, for a file, only suggests) what the assistant found. One wrong value doesn't stop the others. */
+async function save(inputs: ChangeInput[], ctx: ToolContext): Promise<{ saved: string[]; suggested: string[]; locked: string[]; invalid: string[] }> {
+  const out = { saved: [] as string[], suggested: [] as string[], locked: [] as string[], invalid: [] as string[] };
+  for (const input of inputs) {
+    try {
+      if (ctx.source === "document") {
+        const r = await applyChanges(ctx.db, ctx.agentId, [input], "document", false, true);
+        for (const c of r.changes) { ctx.suggestions.push({ input, label: c.label, text: c.text }); out.suggested.push(c.text); }
+        for (const l of r.locked) out.locked.push(l.label);
+        continue;
+      }
+      const r = await applyChanges(ctx.db, ctx.agentId, [input], "ai");
+      for (const c of r.changes) { ctx.changes.push(c); out.saved.push(c.text); ctx.emit({ type: "blueprint_patch", path: pathOf(c), source: ctx.source }); }
+      for (const l of r.locked) { ctx.locked.push(l); out.locked.push(l.label); }
+    } catch (e) {
+      if ((e as { status?: number }).status !== 400) throw e;
+      out.invalid.push((e as Error).message);
+    }
+  }
+  return out;
+}
+const report = (r: Awaited<ReturnType<typeof save>>, rejected: string[] = []): Result => ({
+  ok: r.invalid.length === 0,
+  ...(r.saved.length ? { saved: r.saved } : {}),
+  ...(r.suggested.length ? { shown_as_suggestions_not_saved: r.suggested } : {}),
+  ...(r.locked.length ? { locked_owner_is_asked_to_confirm: r.locked } : {}),
+  ...(r.invalid.length ? { error: r.invalid.join(" ") } : {}),
+  rejected_not_from_owner: rejected,
+});
+
+/** {"policies":{"delivery":{"fee":300}}} → policies.delivery.fee. "hours" is one value. */
+function fieldsOf(patch: Record<string, unknown>, prefix = ""): ChangeInput[] {
+  return Object.entries(patch).flatMap(([k, v]) => {
+    const path = prefix ? `${prefix}.${k}` : k;
+    if (v && typeof v === "object" && !Array.isArray(v) && path !== "hours") return fieldsOf(v as Record<string, unknown>, path);
+    return v === undefined ? [] : [{ target: "field" as const, key: path, value: v === "" ? null : v }];
+  });
 }
 
 async function updateBlueprint(args: Record<string, unknown>, ctx: ToolContext): Promise<Result> {
-  const bp = await loadBlueprint(ctx);
-  const locked = new Set(Object.entries(bp.field_meta ?? {}).filter(([, m]) => m.locked).map(([k]) => k));
-  const patch = structuredClone(args);
-  const rejected: string[] = [];
-
-  // provenance on numeric facts
+  const patch = structuredClone(args), rejected: string[] = [];
+  // Numbers must come from the owner.
   const hours = patch.hours as Record<string, [string, string][]> | undefined;
   if (hours) {
-    const parsed = weekly.safeParse(hours);
-    if (!parsed.success) { delete patch.hours; rejected.push("hours (invalid format)"); }
+    if (!weekly.safeParse(hours).success) { delete patch.hours; rejected.push("hours (invalid format)"); }
     else if (Object.values(hours).flat().some(([a, b]) => !ctx.provenance.time(a) || !ctx.provenance.time(b))) { delete patch.hours; rejected.push("hours (not stated by the owner)"); }
   }
   const pol = patch.policies as Record<string, unknown> | undefined;
@@ -229,40 +308,30 @@ async function updateBlueprint(args: Record<string, unknown>, ctx: ToolContext):
     if (delivery.fee != null && !ctx.provenance.price(delivery.fee)) { delete delivery.fee; rejected.push("delivery fee"); }
     if (delivery.free_over != null && !ctx.provenance.price(delivery.free_over)) { delete delivery.free_over; rejected.push("free delivery minimum"); }
   }
-  for (const k of ["payment_instructions"]) {
-    if (pol && typeof pol[k] === "string" && !ctx.provenance.text(pol[k] as string)) { delete pol[k]; rejected.push(k); }
-  }
-
-  const data = structuredClone(bp.data ?? {});
-  const { applied, skipped } = mergePatch(data, patch, locked);
-  const meta = { ...(bp.field_meta ?? {}) };
-  const now = new Date().toISOString();
-  for (const p of applied) meta[p] = { ...(meta[p] ?? {}), source: ctx.source, locked: false, updated_at: now } as never;
-  await ctx.db.from("agent_blueprints").update({ data, field_meta: meta, pending_compile: true }).eq("agent_id", ctx.agent.id);
-
-  for (const p of applied) ctx.emit({ type: "blueprint_patch", path: p, value: p.split(".").reduce<unknown>((o, k) => (o as Record<string, unknown>)?.[k], data), source: ctx.source });
-  for (const p of skipped) ctx.emit({ type: "skipped_locked", path: p });
-  return { ok: true, saved: applied, skipped_locked: skipped, rejected_not_from_owner: rejected };
+  if (pol && typeof pol.payment_instructions === "string" && !ctx.provenance.text(pol.payment_instructions)) { delete pol.payment_instructions; rejected.push("payment_instructions"); }
+  return report(await save(fieldsOf(patch), ctx), rejected);
 }
 
 const SALES_NOTE_KEYS = ["who_buys", "why_they_buy", "hesitations", "proof", "next_step", "next_step_how"] as const;
-const NEXT_STEPS = ["pay", "order", "register", "visit", "demo", "callback", "whatsapp_details"];
 
 async function saveSalesNotes(args: Record<string, unknown>, ctx: ToolContext): Promise<Result> {
-  if (ctx.agent.type !== "sales") return { ok: false, error: "only for sales agents" };
-  const notes: Record<string, string> = {};
-  const rejected: string[] = [];
+  const inputs: ChangeInput[] = [], rejected: string[] = [];
   for (const k of SALES_NOTE_KEYS) {
     const v = args[k];
     if (typeof v !== "string" || !v.trim()) continue;
     const val = v.replace(/\s+/g, " ").trim().slice(0, 600);
-    if (k === "next_step" && !NEXT_STEPS.includes(val)) { rejected.push(k); continue; }
     // Numbers (results, prices, years, counts) must come from the owner's words or documents.
     if ([...val.matchAll(/\d[\d,]*(?:\.\d+)?/g)].some((m) => !ctx.provenance.hasNumber(Number(m[0].replace(/,/g, ""))))) { rejected.push(k); continue; }
-    notes[k] = val;
+    inputs.push({ target: "field", key: `sales.${k}`, value: val });
   }
-  if (!Object.keys(notes).length) return { ok: rejected.length === 0, saved: [], rejected_not_from_owner: rejected };
-  return { ...(await updateBlueprint({ sales: notes }, ctx)), rejected_not_from_owner: rejected };
+  return report(await save(inputs, ctx), rejected);
+}
+
+async function setDiscount(args: Record<string, unknown>, ctx: ToolContext): Promise<Result> {
+  if (args.remove === true) return report(await save([{ target: "field", key: "pricing.discount", value: null }], ctx));
+  const { remove: _r, ...d } = args, numbers = [Number(d.value), ...(d.min_qty != null ? [Number(d.min_qty)] : [])];
+  if (numbers.some((n) => !ctx.provenance.hasNumber(n))) return { ok: false, error: "The discount must be a number the owner stated. Ask for it." };
+  return report(await save([{ target: "field", key: "pricing.discount", value: { ...d, when: d.when ?? [] } }], ctx));
 }
 
 export const GREETING_MAX = 600;
@@ -286,125 +355,75 @@ async function setCallingGreeting(args: Record<string, unknown>, ctx: ToolContex
   }
   if (!Object.keys(patch).length) return { ok: false, error: "No greeting text was given. Ask the owner what the agent should say." };
   const [{ data: cfg }, { data: items }, bp] = await Promise.all([
-    ctx.db.from("channel_configs").select("greeting,callback_greeting").eq("agent_id", ctx.agent.id).eq("channel", "calling").single(),
-    ctx.db.from("catalog_items").select("price_minor").eq("agent_id", ctx.agent.id),
-    loadBlueprint(ctx),
+    ctx.db.from("channel_configs").select("greeting,callback_greeting").eq("agent_id", ctx.agentId).eq("channel", "calling").single(),
+    ctx.db.from("catalog_items").select("price_minor").eq("agent_id", ctx.agentId),
+    ctx.db.from("agent_blueprints").select("data").eq("agent_id", ctx.agentId).single(),
   ]);
-  const known = [cfg?.greeting, cfg?.callback_greeting, JSON.stringify(bp.data ?? {}), ...(items ?? []).map((i) => (i.price_minor == null ? "" : String(i.price_minor / 100)))].join("\n");
+  const known = [cfg?.greeting, cfg?.callback_greeting, JSON.stringify(bp.data?.data ?? {}), ...(items ?? []).map((i) => (i.price_minor == null ? "" : String(i.price_minor / 100)))].join("\n");
   const unknown = unknownNumbers(Object.values(patch).join("\n"), known, ctx.provenance);
   if (unknown.length) return { ok: false, error: `Not saved: ${unknown.join(", ")} didn't come from the owner. Leave it out or ask.` };
-  // Saving also queues the agent for an update (database trigger); orchestrator-chat applies it right after the reply.
-  const { error } = await ctx.db.from("channel_configs").update(patch).eq("agent_id", ctx.agent.id).eq("channel", "calling");
-  if (error) return { ok: false, error: "The greeting couldn't be saved. Ask the owner to try again." };
-  for (const [k, v] of Object.entries(patch)) ctx.emit({ type: "blueprint_patch", path: `calling.${k}`, value: v, source: ctx.source });
-  return { ok: true, saved: patch };
+  return report(await save(Object.entries(patch).map(([k, v]) => ({ target: "channel" as const, key: `calling.${k}`, value: v })), ctx));
 }
 
 async function upsertCatalog(args: Record<string, unknown>, ctx: ToolContext): Promise<Result> {
   const parsed = z.object({ items: z.array(catalogItem).max(200) }).safeParse(args);
   if (!parsed.success) return { ok: false, error: "invalid items", details: parsed.error.issues.slice(0, 3) };
-  const saved: string[] = [], removed: string[] = [], skipped: string[] = [], rejected: string[] = [];
-  const { data: existing } = await ctx.db.from("catalog_items").select("id,ref,name,locked").eq("agent_id", ctx.agent.id);
-  const byRef = new Map((existing ?? []).map((e) => [e.ref, e]));
-  const byName = new Map((existing ?? []).map((e) => [e.name.toLowerCase(), e]));
-
+  const inputs: ChangeInput[] = [], rejected: string[] = [];
+  const { data: existing } = await ctx.db.from("catalog_items").select("id,ref,name").eq("agent_id", ctx.agentId);
   for (const it of parsed.data.items) {
-    const match = (it.match_ref && byRef.get(it.match_ref)) || byName.get(it.name.toLowerCase());
-    if (match?.locked) { skipped.push(it.name); ctx.emit({ type: "skipped_locked", path: `catalog.${match.ref}` }); continue; }
-    if (it.remove) {
-      if (match) { await ctx.db.from("catalog_items").delete().eq("id", match.id); removed.push(it.name); ctx.emit({ type: "blueprint_patch", path: `catalog.${match.ref}`, source: ctx.source }); }
-      continue;
-    }
-    const priceOk = ctx.provenance.price(it.price);
-    const durOk = ctx.provenance.duration(it.duration_minutes);
+    const match = (existing ?? []).find((e) => it.match_ref && e.ref === it.match_ref) ?? (existing ?? []).find((e) => e.name.toLowerCase() === it.name.toLowerCase());
+    if (it.remove) { if (match) inputs.push({ target: "item", key: match.id, value: null }); continue; }
+    const priceOk = ctx.provenance.price(it.price), durOk = ctx.provenance.duration(it.duration_minutes);
     if (!priceOk) rejected.push(`${it.name}: price`);
     if (!durOk) rejected.push(`${it.name}: duration`);
-    const row = {
-      agent_id: ctx.agent.id, kind: it.kind, name: it.name, description: it.description ?? null,
-      price_minor: priceOk && it.price != null ? Math.round(it.price * 100) : null,
-      price_from: it.price_from ?? false, currency: (it.currency ?? ctx.workspace.currency).toUpperCase(),
-      duration_minutes: durOk ? it.duration_minutes ?? null : null, source: ctx.source,
-    };
-    const res = match
-      ? await ctx.db.from("catalog_items").update(row).eq("id", match.id).select("ref").single()
-      : await ctx.db.from("catalog_items").insert(row).select("ref").single();
-    if (res.data) { saved.push(`${it.name} [${res.data.ref}]`); ctx.emit({ type: "blueprint_patch", path: `catalog.${res.data.ref}`, value: row, source: ctx.source }); }
+    const price = priceOk && it.price != null ? { price_minor: Math.round(it.price * 100), price_from: it.price_from ?? false } : {};
+    const minutes = durOk && it.duration_minutes != null ? { duration_minutes: it.duration_minutes } : {};
+    // An existing item keeps what wasn't mentioned.
+    inputs.push(match
+      ? { target: "item", key: match.id, value: { name: it.name, ...(it.description ? { description: it.description } : {}), ...price, ...minutes, ...(it.currency ? { currency: it.currency } : {}) } }
+      : { target: "item", value: { kind: it.kind, name: it.name, description: it.description ?? null, price_minor: null, price_from: false, duration_minutes: null, ...price, ...minutes, currency: it.currency ?? ctx.workspace.currency } });
   }
-  return { ok: true, saved, removed, skipped_locked: skipped, rejected_not_from_owner: rejected };
+  return report(await save(inputs, ctx), rejected);
 }
 
 async function upsertFaqs(args: Record<string, unknown>, ctx: ToolContext): Promise<Result> {
   const parsed = z.object({ faqs: z.array(z.object({ match_question: z.string().optional(), question: z.string().min(1).max(500), answer: z.string().min(1).max(3000), remove: z.boolean().optional() })).max(50) }).safeParse(args);
   if (!parsed.success) return { ok: false, error: "invalid faqs" };
-  const { data: existing } = await ctx.db.from("faqs").select("id,question,locked").eq("agent_id", ctx.agent.id);
-  const find = (q: string) => (existing ?? []).find((e) => e.question.toLowerCase().trim() === q.toLowerCase().trim());
-  const saved: string[] = [], rejected: string[] = [], skipped: string[] = [];
+  const { data: existing } = await ctx.db.from("faqs").select("id,question").eq("agent_id", ctx.agentId);
+  const inputs: ChangeInput[] = [], rejected: string[] = [];
   for (const f of parsed.data.faqs) {
-    const match = find(f.match_question ?? f.question);
-    if (match?.locked) { skipped.push(f.question); continue; }
-    if (f.remove) { if (match) await ctx.db.from("faqs").delete().eq("id", match.id); ctx.emit({ type: "blueprint_patch", path: "faqs", source: ctx.source }); continue; }
+    const match = (existing ?? []).find((e) => e.question.toLowerCase().trim() === (f.match_question ?? f.question).toLowerCase().trim());
+    if (f.remove) { if (match) inputs.push({ target: "faq", key: match.id, value: null }); continue; }
     if (!ctx.provenance.text(f.answer)) { rejected.push(f.question); continue; }
-    const row = { agent_id: ctx.agent.id, question: f.question, answer: f.answer, source: ctx.source };
-    if (match) await ctx.db.from("faqs").update(row).eq("id", match.id); else await ctx.db.from("faqs").insert(row);
-    saved.push(f.question);
-    ctx.emit({ type: "blueprint_patch", path: "faqs", value: row, source: ctx.source });
+    inputs.push({ target: "faq", key: match?.id, value: { question: f.question, answer: f.answer } });
   }
-  return { ok: true, saved, skipped_locked: skipped, rejected_not_from_owner: rejected };
+  return report(await save(inputs, ctx), rejected);
 }
 
 async function setAvailability(args: Record<string, unknown>, ctx: ToolContext): Promise<Result> {
-  if (ctx.agent.type !== "booking") return { ok: false, error: "availability is only for booking agents" };
-  const schema = z.object({
+  const p = z.object({
     weekly: weekly.optional(),
-    slot_interval_minutes: z.union([z.literal(15), z.literal(30), z.literal(60)]).optional(),
-    buffer_minutes: z.number().int().min(0).max(240).optional(),
-    capacity: z.number().int().min(1).max(100).optional(),
-    min_notice_minutes: z.number().int().min(0).max(10080).optional(),
-    max_days_ahead: z.number().int().min(1).max(365).optional(),
-    auto_confirm: z.boolean().optional(),
-    exceptions: z.array(z.object({ date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), closed: z.boolean(), start: z.string().regex(HHMM).optional(), end: z.string().regex(HHMM).optional(), note: z.string().max(200).optional() })).max(60).optional(),
-  });
-  const p = schema.safeParse(args);
+    slot_interval_minutes: z.number().optional(), buffer_minutes: z.number().optional(), capacity: z.number().optional(),
+    min_notice_minutes: z.number().optional(), max_days_ahead: z.number().optional(), auto_confirm: z.boolean().optional(),
+    exceptions: z.array(z.object({ date: z.string(), closed: z.boolean(), start: z.string().optional(), end: z.string().optional(), note: z.string().max(200).optional() })).max(60).optional(),
+  }).safeParse(args);
   if (!p.success) return { ok: false, error: "invalid availability", details: p.error.issues.slice(0, 3) };
-  const a = p.data;
-  const rejected: string[] = [];
-  if (a.weekly) {
-    const ranges = Object.values(a.weekly).flat() as [string, string][];
-    if (ranges.some(([s, e]) => !ctx.provenance.time(s) || !ctx.provenance.time(e))) {
-      rejected.push("weekly hours (not stated by the owner)");
-    } else {
-      await ctx.db.from("availability_rules").delete().eq("agent_id", ctx.agent.id);
-      const rows = Object.entries(a.weekly).flatMap(([day, rs]) => (rs ?? []).map(([s, e]) => ({ agent_id: ctx.agent.id, weekday: DAYS.indexOf(day as typeof DAYS[number]), start_time: s, end_time: e, source: ctx.source })));
-      if (rows.length) await ctx.db.from("availability_rules").insert(rows);
-      ctx.emit({ type: "blueprint_patch", path: "availability.weekly", value: a.weekly, source: ctx.source });
-    }
+  const { weekly: week, exceptions, ...rules } = p.data, inputs: ChangeInput[] = [], rejected: string[] = [];
+  if (week) {
+    const ranges = Object.values(week).flat() as [string, string][];
+    if (ranges.some(([s, e]) => !ctx.provenance.time(s) || !ctx.provenance.time(e))) rejected.push("weekly hours (not stated by the owner)");
+    else inputs.push({ target: "booking_hours", value: Object.entries(week).flatMap(([day, rs]) => (rs ?? []).map(([s, e]) => ({ weekday: DAYS.indexOf(day as typeof DAYS[number]), start_time: s, end_time: e }))) });
   }
-  if (a.capacity != null && a.capacity > 1 && !ctx.provenance.hasNumber(a.capacity)) { rejected.push("capacity"); delete a.capacity; }
-  const settings = Object.fromEntries(Object.entries({
-    slot_interval_minutes: a.slot_interval_minutes, buffer_minutes: a.buffer_minutes, capacity: a.capacity,
-    min_notice_minutes: a.min_notice_minutes, max_days_ahead: a.max_days_ahead, auto_confirm: a.auto_confirm,
-  }).filter(([, v]) => v !== undefined));
-  if (Object.keys(settings).length) {
-    await ctx.db.from("booking_settings").update(settings).eq("agent_id", ctx.agent.id);
-    ctx.emit({ type: "blueprint_patch", path: "availability.settings", value: settings, source: ctx.source });
-  }
-  if (a.exceptions?.length) {
-    await ctx.db.from("availability_exceptions").upsert(a.exceptions.map((x) => ({ agent_id: ctx.agent.id, date: x.date, closed: x.closed, start_time: x.start ?? null, end_time: x.end ?? null, note: x.note ?? null })), { onConflict: "agent_id,date" });
-    ctx.emit({ type: "blueprint_patch", path: "availability.exceptions", value: a.exceptions, source: ctx.source });
-  }
-  await ctx.db.from("agent_blueprints").update({ pending_compile: true }).eq("agent_id", ctx.agent.id);
-  return { ok: true, rejected_not_from_owner: rejected };
+  if (rules.capacity != null && rules.capacity > 1 && !ctx.provenance.hasNumber(rules.capacity)) { rejected.push("capacity"); delete rules.capacity; }
+  for (const [key, value] of Object.entries(rules)) if (value !== undefined) inputs.push({ target: "booking_rules", key, value });
+  for (const x of exceptions ?? []) inputs.push({ target: "day_off", key: x.date, value: { closed: x.closed, start_time: x.start ?? null, end_time: x.end ?? null, note: x.note ?? null } });
+  return report(await save(inputs, ctx), rejected);
 }
 
 async function setHandoff(args: Record<string, unknown>, ctx: ToolContext): Promise<Result> {
   const phone = String(args.phone ?? "");
   if (!ctx.provenance.phone(phone)) return { ok: false, error: "That number wasn't in the owner's message; ask them to type it." };
-  const digits = phone.replace(/\D/g, "");
-  if (digits.length < 8 || digits.length > 15) return { ok: false, error: "invalid phone number; ask for the full international number" };
-  if (ctx.agent.wa_phone && ctx.agent.wa_phone.replace(/\D/g, "") === digits) return { ok: false, error: "This is the business WhatsApp number itself. Ask for a different personal number." };
-  await ctx.db.from("agents").update({ handoff_phone_e164: `+${digits}`, handoff_verified_at: null }).eq("id", ctx.agent.id);
-  ctx.emit({ type: "blueprint_patch", path: "handoff_phone", value: `+${digits}`, source: ctx.source });
-  return { ok: true, saved: `+${digits}` };
+  return report(await save([{ target: "handoff_phone", value: phone }], ctx));
 }
 
 /** Compact schema text for the JSON action protocol (keeps prompt tokens low). */

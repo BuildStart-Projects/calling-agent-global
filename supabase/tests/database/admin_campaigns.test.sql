@@ -8,7 +8,8 @@ insert into auth.users (id, email, raw_user_meta_data, aud, role) values
 insert into public.platform_admins (user_id) values ('44444444-4444-4444-4444-444444444444');
 
 -- Campaign owned by 5555's workspace
-insert into public.agents (id, workspace_id, name, type) select '77777777-7777-7777-7777-777777777777', w.id, 'Caller', 'inquiry' from public.workspaces w where w.owner_id = '55555555-5555-5555-5555-555555555555';
+do $$ begin alter table public.agents alter column type set default 'sales'; exception when undefined_column then null; end $$; -- until agents.type is gone
+insert into public.agents (id, workspace_id, name) select '77777777-7777-7777-7777-777777777777', w.id, 'Caller' from public.workspaces w where w.owner_id = '55555555-5555-5555-5555-555555555555';
 insert into public.campaigns (id, workspace_id, agent_id, name) select '88888888-8888-8888-8888-888888888888', workspace_id, id, 'Test' from public.agents where id = '77777777-7777-7777-7777-777777777777';
 insert into public.campaign_targets (campaign_id, phone_e164) values ('88888888-8888-8888-8888-888888888888', '+94771234501');
 

@@ -12,7 +12,7 @@ import { PageBody, PageHeader } from "@/components/common/PageHeader";
 import { EmptyState } from "@/components/common/EmptyState";
 import { cn } from "@/lib/utils";
 import { useAuth } from "@/features/auth/AuthProvider";
-import { useAgents } from "@/features/agents/useAgents";
+import { hasSkill, useAgents } from "@/features/agents/useAgents";
 import { manage, QUICK, STATUS_STYLE, useCampaigns, type Campaign, type QuickType } from "./api";
 
 export default function CampaignsPage() {
@@ -57,7 +57,7 @@ export default function CampaignsPage() {
         <section>
           <h2 className="mb-3 text-sm font-semibold text-muted-foreground">Quick campaigns</h2>
           <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-            {QUICK.filter((q) => !q.needs || agent?.type === q.needs).map((q) => {
+            {QUICK.filter((q) => !q.needs || (agent && hasSkill(agent, q.needs))).map((q) => {
               const n = counts?.[q.type];
               return (
                 <button key={q.type} disabled={!n || Boolean(busy)} onClick={() => create(q.type)}

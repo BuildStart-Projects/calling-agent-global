@@ -11,6 +11,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { cn } from "@/lib/utils";
+import { skillMeta } from "@/features/skills/meta";
 import { supabase } from "@/lib/supabase";
 import { adminApi, adminRpc, Card, DailyBars, num, Tile, usd } from "./shared";
 import { CreateLocalAccountDialog, LocalAccountPanel, SwitchMarketCard } from "./AdminLocal";
@@ -104,7 +105,7 @@ type Detail = {
   workspace: { id: string; name: string; status: string; country: string | null; timezone: string; currency: string; plan_period_end: string | null; created_at: string; has_stripe: boolean; market?: "global" | "local"; plan_id?: string | null; deletion_scheduled_for?: string | null; deletion_reason?: string | null };
   plan: { id: string; name: string; key: string } | null;
   members: Array<{ user_id: string; role: string; email: string; name: string | null; last_sign_in_at: string | null }>;
-  agents: Array<{ id: string; name: string; type: string; status: string; wa_status: string; wa_phone: string | null }>;
+  agents: Array<{ id: string; name: string; skills?: string[]; status: string; wa_status: string; wa_phone: string | null }>;
   lots: Array<{ id: string; kind: string; granted: number; remaining: number; expires_at: string | null; created_at: string }>;
   ledger: Array<{ id: string; delta: number; reason: string; agent_kind: string | null; balance_after: number; note: string | null; created_at: string }>;
   usage_by_kind_30d: Record<string, number>;
@@ -172,7 +173,7 @@ function WorkspaceDetail({ id }: { id: string }) {
         <SwitchMarketCard workspace={d.workspace} />
 
         <Card title="Members">{d.members.map((m) => <div key={m.user_id} className="flex justify-between border-b py-1.5 last:border-0"><span>{m.name ?? m.email} <span className="text-muted-foreground">· {m.email}</span></span><span className="text-xs capitalize text-muted-foreground">{m.role}</span></div>)}</Card>
-        <Card title="Agents">{d.agents.length ? d.agents.map((a) => <div key={a.id} className="flex items-center justify-between border-b py-1.5 last:border-0"><span>{a.name} <span className="text-xs capitalize text-muted-foreground">· {a.type}</span></span><span className="text-xs text-muted-foreground">{a.status} · WA {a.wa_status}{a.wa_phone ? ` ${a.wa_phone}` : ""}</span></div>) : <p className="text-muted-foreground">None</p>}</Card>
+        <Card title="Agents">{d.agents.length ? d.agents.map((a) => <div key={a.id} className="flex items-center justify-between border-b py-1.5 last:border-0"><span>{a.name} <span className="text-xs text-muted-foreground">· {(a.skills ?? []).map((k) => skillMeta(k).name).join(" + ")}</span></span><span className="text-xs text-muted-foreground">{a.status} · WA {a.wa_status}{a.wa_phone ? ` ${a.wa_phone}` : ""}</span></div>) : <p className="text-muted-foreground">None</p>}</Card>
         <Card title="Credit lots">{d.lots.map((l) => <div key={l.id} className="flex justify-between border-b py-1.5 text-xs last:border-0"><span className="capitalize">{l.kind} · granted {num(l.granted, 2)}</span><span className="tabular">{num(l.remaining, 2)} left · {l.expires_at ? `exp ${new Date(l.expires_at).toLocaleDateString()}` : "no expiry"}</span></div>)}</Card>
         <Card title="Recent ledger">{d.ledger.map((l) => <div key={l.id} className="flex justify-between border-b py-1.5 text-xs last:border-0"><span>{l.reason.replace(/_/g, " ")}{l.agent_kind ? ` · ${l.agent_kind}` : ""}{l.note ? ` · ${l.note}` : ""}</span><span className="tabular"><span className={Number(l.delta) < 0 ? "" : "text-success"}>{Number(l.delta) > 0 ? "+" : ""}{num(l.delta, 3)}</span> → {num(l.balance_after, 2)} · {formatDistanceToNow(new Date(l.created_at), { addSuffix: true })}</span></div>)}</Card>
         <Card title="Payments">{d.payments.length ? d.payments.map((p) => <div key={p.id} className="flex justify-between border-b py-1.5 text-xs last:border-0"><span className="capitalize">{p.kind} · {p.status}</span><span className="tabular">{usd(p.amount_minor, p.currency)} · +{num(p.credits_granted)} cr · {new Date(p.created_at).toLocaleDateString()}</span></div>) : <p className="text-muted-foreground">No payments yet</p>}</Card>
@@ -181,7 +182,7 @@ function WorkspaceDetail({ id }: { id: string }) {
   );
 }
 
-type AgentRow = { id: string; name: string; type: string; status: string; wa_status: string; wa_phone: string | null; workspace_id: string; workspace_name: string; calls_30d: number; ai_messages_30d: number; credits_30d: number; created_at: string };
+type AgentRow = { id: string; name: string; skills?: string[]; status: string; wa_status: string; wa_phone: string | null; workspace_id: string; workspace_name: string; calls_30d: number; ai_messages_30d: number; credits_30d: number; created_at: string };
 
 export function AgentsAdminPage() {
   const qc = useQueryClient();
@@ -225,7 +226,7 @@ export function AgentsAdminPage() {
           <thead className="text-left text-xs text-muted-foreground"><tr className="border-b"><th className="px-4 py-2">Agent</th><th>Status</th><th>WhatsApp</th><th className="text-right">Calls 30d</th><th className="text-right">AI msgs 30d</th><th className="text-right">Credits 30d</th><th className="pl-4">Voice (local)</th><th className="px-4" /></tr></thead>
           <tbody>{isLoading ? <tr><td colSpan={8} className="p-4"><Skeleton className="h-24" /></td></tr> : (data ?? []).map((a) => (
             <tr key={a.id} className="border-b last:border-0">
-              <td className="px-4 py-2.5"><p className="font-medium">{a.name} <span className="text-xs capitalize text-muted-foreground">· {a.type}</span></p><p className="text-xs text-muted-foreground">{a.workspace_name}</p></td>
+              <td className="px-4 py-2.5"><p className="font-medium">{a.name} <span className="text-xs text-muted-foreground">· {(a.skills ?? []).map((k) => skillMeta(k).name).join(" + ")}</span></p><p className="text-xs text-muted-foreground">{a.workspace_name}</p></td>
               <td className="capitalize">{a.status}</td>
               <td className="text-xs">{a.wa_status}{a.wa_phone ? ` · ${a.wa_phone}` : ""}</td>
               <td className="text-right tabular">{a.calls_30d}</td><td className="text-right tabular">{a.ai_messages_30d}</td><td className="text-right tabular">{num(a.credits_30d, 1)}</td>

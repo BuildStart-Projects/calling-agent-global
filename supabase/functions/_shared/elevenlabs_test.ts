@@ -3,6 +3,7 @@ import {
   applyElevenLabs, baseLanguage, engineVoiceModel, geminiFallbackVoice, isElevenLabsVoice, pronunciationRules, useElevenLabs,
   vocabulary, voiceFor, type ElevenLabsSettings,
 } from "./elevenlabs.ts";
+import { toAgentSkills } from "./skills/registry.ts";
 
 const S: ElevenLabsSettings = {
   enabled_for_local: false,
@@ -76,7 +77,7 @@ function fakeDb(tables: Record<string, any>) {
   return { db: db as any, writes };
 }
 const ctx = (over: Record<string, unknown> = {}) => ({
-  agent: { id: "a1", type: "sales", name: "Sales" }, blueprint: { business: { name: "Acme" } }, catalog: [], languages: new Map([["si-LK", "Sinhala"]]),
+  agent: { id: "a1", name: "Sales" }, skills: toAgentSkills([{ skill_key: "sales", role: "main", enabled: true }]), blueprint: { business: { name: "Acme" } }, catalog: [], languages: new Map([["si-LK", "Sinhala"]]),
   calling: { language: "si-LK", voice_name: "el:yasiru" }, ...over,
 }) as any;
 const cfg = () => ({ business_prompt: "ORIGINAL", greeting_message: "ගාණ Rs 1,500", voice_model: "el:yasiru", tools: ["t"] }) as any;

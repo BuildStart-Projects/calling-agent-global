@@ -10,8 +10,13 @@ The full plan lives in [`reports/IMPLEMENTATION_PLAN.md`](reports/IMPLEMENTATION
 |---|---|
 | `frontend/` | Vite + React 18 + TypeScript + Tailwind + shadcn/ui SPA (deployed on Vercel) |
 | `supabase/migrations/` | Database schema, RLS, credit engine, seed catalog |
+| `supabase/after_deploy/` | Migrations that must run last, by hand, after a backup (read the note at the top of each) |
 | `supabase/functions/` | Edge Functions (`_shared/` = HTTP, auth, engine client, LLM clients, credits, HMAC, fixed messages) |
+| `supabase/functions/_shared/skills/` | What agents can do: one folder per skill (Sales, Bookings, Orders) and the registry. Guide: `reports/HOW_TO_ADD_A_SKILL.md` |
 | `supabase/tests/database/` | pgTAP tests (`supabase test db`) |
+| `supabase/tests/prompts/`, `supabase/tests/skills/` | What agents get for every skill combination, and the skill rules |
+| `tools/test.sh` | All checks that need no database, network or AI |
+| `tools/conversation-test/` | Made-up conversation moments. Without `--live` nothing is sent; with it, it costs money |
 | `tools/engine-mock/` | Deno mock of the Go engine contract, for local dev and tests |
 | `resources/` | Original brand assets (processed copies in `frontend/public/brand/`) |
 
@@ -21,6 +26,7 @@ The full plan lives in [`reports/IMPLEMENTATION_PLAN.md`](reports/IMPLEMENTATION
 # 1. Database + auth (Docker)
 npx supabase start -x studio,imgproxy,vector,logflare,supavisor,mailpit,postgres-meta
 npx supabase test db                 # run pgTAP tests
+./tools/test.sh                      # types, unit tests and prompt checks (no database needed)
 
 # 2. Frontend
 cd frontend

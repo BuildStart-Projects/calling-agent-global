@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { formatDistanceToNow } from "date-fns";
 import { Ban, MessageCircle, Search, Users } from "lucide-react";
@@ -15,6 +15,7 @@ import { supabase } from "@/lib/supabase";
 import { useAuth } from "@/features/auth/AuthProvider";
 import { StartCampaignButton } from "@/features/campaigns/StartCampaignDialog";
 import { cn } from "@/lib/utils";
+import { ContactTimeline } from "./ContactTimeline";
 
 type Contact = {
   id: string; name: string | null; push_name: string | null; phone_e164: string | null; source: string; do_not_contact: boolean; last_seen_at: string; tags: string[];
@@ -25,7 +26,7 @@ type Filter = "all" | "callable" | "dnc";
 export default function ContactsPage() {
   const { workspace } = useAuth();
   const qc = useQueryClient();
-  const nav = useNavigate();
+  const [shown, setShown] = useState<Contact | null>(null);
   const [q, setQ] = useState("");
   const [filter, setFilter] = useState<Filter>("all");
   const [picked, setPicked] = useState<Set<string>>(new Set());
@@ -49,7 +50,7 @@ export default function ContactsPage() {
     if (v) setPicked((s) => { const n = new Set(s); n.delete(c.id); return n; });
     toast.success(v ? "Won't be called or messaged by campaigns" : "Can be contacted again");
   };
-  const openChat = (c: Contact) => { const conv = c.conversations.find((x) => !x.is_test); if (conv) nav(`/app/inbox?c=${conv.id}`); };
+  const chatOf = (c: Contact) => c.conversations.find((x) => !x.is_test)?.id ?? null;
 
   return (
     <TooltipProvider delayDuration={200}>
@@ -79,15 +80,14 @@ export default function ContactsPage() {
               </thead>
               <tbody>
                 {rows.map((c) => {
-                  const chat = c.conversations.some((x) => !x.is_test);
+                  const chat = chatOf(c);
                   const canPick = !c.do_not_contact && Boolean(c.phone_e164);
                   return (
                     <tr key={c.id} className="border-b last:border-0 hover:bg-muted/40">
                       <td className="px-4 py-3"><Checkbox checked={picked.has(c.id)} disabled={!canPick} onCheckedChange={() => toggle(c.id)} aria-label={`Select ${c.name ?? c.phone_e164}`} /></td>
                       <td className="px-2 py-3">
-                        <button onClick={() => openChat(c)} disabled={!chat} className={cn("text-left font-medium", chat && "hover:text-brand-700 hover:underline dark:hover:text-brand-300")}>
-                          {c.name ?? c.push_name ?? "—"}{chat && <MessageCircle className="ml-1.5 inline h-3.5 w-3.5 text-muted-foreground" />}
-                        </button>
+                        <button onClick={() => setShown(c)} className="text-left font-medium hover:text-brand-700 hover:underline dark:hover:text-brand-300">{c.name ?? c.push_name ?? c.phone_e164 ?? "Customer"}</button>
+                        {chat && <Link to={`/app/inbox?c=${chat}`} aria-label="Open chat" title="Open chat" className="ml-1.5 inline-block align-middle text-muted-foreground hover:text-foreground"><MessageCircle className="h-3.5 w-3.5" /></Link>}
                         {c.do_not_contact && <span className="ml-1.5 inline-flex items-center gap-1 rounded-full bg-destructive/10 px-2 py-0.5 text-[10px] text-destructive"><Ban className="h-3 w-3" />Do not contact</span>}
                         {c.tags.length > 0 && <div className="mt-0.5 flex flex-wrap gap-1">{c.tags.slice(0, 3).map((t) => <span key={t} className="rounded bg-muted px-1.5 text-[10px] text-muted-foreground">{t}</span>)}</div>}
                       </td>
@@ -107,6 +107,7 @@ export default function ContactsPage() {
         )}
         <p className="text-xs text-muted-foreground">Want to import a list? <Link to="/app/campaigns" className="text-brand-700 hover:underline dark:text-brand-300">Start a campaign</Link> and upload Excel, CSV, PDF or a photo.</p>
       </PageBody>
+      <ContactTimeline contact={shown && { id: shown.id, name: shown.name ?? shown.push_name ?? shown.phone_e164 ?? "Customer", phone: shown.phone_e164 }} chatId={shown && chatOf(shown)} onClose={() => setShown(null)} />
     </TooltipProvider>
   );
 }

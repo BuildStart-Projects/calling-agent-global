@@ -3,8 +3,9 @@ select plan(13);
 
 insert into auth.users (id, email, raw_user_meta_data, aud, role) values
 ('a1111111-1111-1111-1111-111111111111', 'life@test.dev', '{}', 'authenticated', 'authenticated');
-insert into public.agents (id, workspace_id, name, type, status)
-select 'a2222222-2222-2222-2222-222222222222', w.id, 'Desk', 'booking', 'paused' from public.workspaces w where w.owner_id = 'a1111111-1111-1111-1111-111111111111';
+do $$ begin alter table public.agents alter column type set default 'sales'; exception when undefined_column then null; end $$; -- until agents.type is gone
+insert into public.agents (id, workspace_id, name, status)
+select 'a2222222-2222-2222-2222-222222222222', w.id, 'Desk', 'paused' from public.workspaces w where w.owner_id = 'a1111111-1111-1111-1111-111111111111';
 
 -- ── Members can't flip agent status or delete agents directly (only via Edge Functions).
 set local role authenticated;

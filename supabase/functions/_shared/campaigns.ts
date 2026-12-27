@@ -2,6 +2,7 @@
 import type { SupabaseClient } from "npm:@supabase/supabase-js@2";
 import { parsePhoneNumberFromString, type CountryCode } from "npm:libphonenumber-js@1.12.10/max";
 import { render, template } from "./templating.ts";
+import { campaignOutcomes, loadAgentSkills } from "./skills/registry.ts";
 
 // Primary timezone per calling country (fallback: business timezone). Multi-zone countries use their most populous zone.
 const COUNTRY_TZ: Record<string, string> = {
@@ -59,7 +60,7 @@ export function fillVars(text: string, vars: Record<string, unknown>): string {
 }
 
 export async function renderCampaignContext(db: SupabaseClient, campaign: Record<string, any>, target: Record<string, any>, businessName: string) {
-  const t = await template(db, "calling.outbound");
+  const [t, skills] = await Promise.all([template(db, "calling.outbound"), loadAgentSkills(db, campaign.agent_id)]);
   const s = campaign.script ?? {};
   const vars = target.variables ?? {};
   const known = Object.entries(vars).filter(([k, v]) => v && !["first_name"].includes(k)).map(([k, v]) => `${k.replace(/_/g, " ")}: ${v}`).join("; ");
@@ -73,6 +74,8 @@ export async function renderCampaignContext(db: SupabaseClient, campaign: Record
     success_definition: s.success_definition ?? "the customer's need is understood and the next step is agreed",
     collect: (s.collect_fields ?? []).join(", "),
     contact_vars: known,
+    campaign_outcomes: campaignOutcomes(skills).join(" | "),
+    also_wants: skills.helpers.map((h) => h.skill.customerWants).filter(Boolean).join(" or "),
   });
 }
 
@@ -146,7 +149,7 @@ export async function agentProfile(db: SupabaseClient, agent: Record<string, any
   ]);
   const b = (bp?.data ?? {}) as Record<string, any>;
   return {
-    name: (b.business?.name as string) || agent.name,
+    name: (b.business?.name as string) || "this business",
     industry: (b.business?.industry as string) || agent.industry_key || "business",
     tz: bs?.timezone && bs.timezone !== "UTC" ? bs.timezone : ws?.timezone ?? "UTC",
     country: ws?.country ?? null,

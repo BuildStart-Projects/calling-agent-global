@@ -21,7 +21,7 @@ type Kind = Row["agent_kind"];
 const SERIES: Array<{ kind: Kind; label: string; cls: string }> = [
   { kind: "calling", label: "Calling Agent", cls: "bg-[#1F9A33] dark:bg-[#16a34a]" },
   { kind: "messaging", label: "Messaging Agent", cls: "bg-[#2563eb] dark:bg-[#3b82f6]" },
-  { kind: "orchestrator", label: "Orchestrator (setup)", cls: "bg-[#d97706] dark:bg-[#d97706]" },
+  { kind: "orchestrator", label: "Setup chat", cls: "bg-[#d97706] dark:bg-[#d97706]" },
 ];
 const RANGES = [7, 30, 90] as const;
 const REASON: Record<string, string> = { plan_grant: "Monthly credits added", plan_expiry: "Unused monthly credits expired", topup: "Top-up", topup_expiry: "Top-up credits expired", bonus: "Bonus", admin_adjust: "Adjustment by BuildStart", refund_clawback: "Refund", debt_settled: "Balance settled" };

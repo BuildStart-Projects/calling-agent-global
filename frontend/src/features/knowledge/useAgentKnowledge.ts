@@ -5,7 +5,10 @@ export type CatalogItem = {
   id: string; ref: string; kind: "service" | "product"; name: string; description: string | null;
   price_minor: number | null; price_from: boolean; currency: string | null; duration_minutes: number | null;
   source: "ai" | "user" | "document"; locked: boolean; active: boolean; in_calling: boolean; in_messaging: boolean; sort: number;
+  bookable: boolean; orderable: boolean;
 };
+export type DayOff = { date: string; closed: boolean; start_time: string | null; end_time: string | null; note: string | null };
+export type Discount = { type: "percent" | "amount"; value: number; when: Array<"paid_in_full" | "min_qty">; min_qty?: number | null; refuse_line?: string | null };
 export type Faq = { id: string; question: string; answer: string; source: "ai" | "user" | "document"; locked: boolean; in_calling: boolean; in_messaging: boolean };
 export type AvailabilityRule = { id: string; weekday: number; start_time: string; end_time: string };
 export type BookingSettings = {
@@ -23,7 +26,8 @@ export type BlueprintData = {
     delivery?: { enabled?: boolean; areas?: string; fee?: number; free_over?: number; eta?: string };
     pickup?: { enabled?: boolean; address?: string };
   };
-  collect_fields?: string[]; goal?: string; tone?: string; notes?: string; response_time?: string;
+  collect_fields?: string[]; goal?: string; tone?: string; notes?: string; response_time?: string; emergency_rule?: string;
+  pricing?: { discount?: Discount };
   /** Sales agents: the owner's answers about customers, and the AI-drafted sales playbook. */
   sales?: { who_buys?: string; why_they_buy?: string; hesitations?: string; proof?: string; next_step?: string; next_step_how?: string };
   sales_playbook?: SalesPlaybook;
@@ -43,7 +47,7 @@ export type SalesPlaybook = {
   meta?: { status?: "draft" | "approved"; source?: "ai" | "user"; generated_at?: string; edited_at?: string; approved_at?: string };
 };
 export type AgentDetail = {
-  id: string; workspace_id: string; name: string; type: "booking" | "sales" | "order"; status: "draft" | "ready" | "live" | "paused";
+  id: string; workspace_id: string; name: string; status: "draft" | "ready" | "live" | "paused";
   handoff_phone_e164: string | null; handoff_verified_at: string | null; wa_phone: string | null; wa_status: string; industry_key: string | null;
 };
 export type DocumentRow = { id: string; filename: string; status: "uploaded" | "extracting" | "ready" | "failed"; digest_summary: string | null; created_at: string; error: string | null };
@@ -54,14 +58,15 @@ export function useAgentKnowledge(agentId: string | undefined) {
     enabled: Boolean(agentId),
     queryFn: async () => {
       const id = agentId!;
-      const [agent, bp, catalog, faqs, rules, settings, docs] = await Promise.all([
-        supabase.from("agents").select("id,workspace_id,name,type,status,handoff_phone_e164,handoff_verified_at,wa_phone,wa_status,industry_key").eq("id", id).single(),
+      const [agent, bp, catalog, faqs, rules, settings, docs, daysOff] = await Promise.all([
+        supabase.from("agents").select("id,workspace_id,name,status,handoff_phone_e164,handoff_verified_at,wa_phone,wa_status,industry_key").eq("id", id).single(),
         supabase.from("agent_blueprints").select("data,field_meta,readiness,version").eq("agent_id", id).single(),
         supabase.from("catalog_items").select("*").eq("agent_id", id).order("sort").order("created_at"),
         supabase.from("faqs").select("id,question,answer,source,locked,in_calling,in_messaging").eq("agent_id", id).order("sort").order("created_at"),
         supabase.from("availability_rules").select("id,weekday,start_time,end_time").eq("agent_id", id).order("weekday").order("start_time"),
         supabase.from("booking_settings").select("*").eq("agent_id", id).maybeSingle(),
         supabase.from("documents").select("id,filename,status,digest_summary,created_at,error").eq("agent_id", id).order("created_at", { ascending: false }),
+        supabase.from("availability_exceptions").select("date,closed,start_time,end_time,note").eq("agent_id", id).gte("date", new Date(Date.now() - 86_400_000).toISOString().slice(0, 10)).order("date"),
       ]);
       if (agent.error) throw agent.error;
       return {
@@ -74,6 +79,7 @@ export function useAgentKnowledge(agentId: string | undefined) {
         faqs: (faqs.data ?? []) as Faq[],
         rules: (rules.data ?? []) as AvailabilityRule[],
         bookingSettings: (settings.data ?? null) as BookingSettings | null,
+        daysOff: (daysOff.data ?? []) as DayOff[],
         documents: (docs.data ?? []) as DocumentRow[],
       };
     },

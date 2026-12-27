@@ -12,7 +12,9 @@ import { useAuth } from "@/features/auth/AuthProvider";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { PageBody, PageHeader } from "@/components/common/PageHeader";
 import { EmptyState } from "@/components/common/EmptyState";
-import { useAgents, waLoggedOut, type AgentSummary } from "@/features/agents/useAgents";
+import { inSetup, skillNames, useAgents, type AgentSummary } from "@/features/agents/useAgents";
+import { useAgentControl } from "@/features/agents/useAgentControl";
+import { AgentStatus } from "@/features/agents/AgentStatus";
 import { callFunction } from "@/lib/supabase";
 import { cn } from "@/lib/utils";
 
@@ -22,7 +24,8 @@ export default function AgentsPage() {
   const { data: agents } = useAgents();
   const qc = useQueryClient();
   const [confirmPause, setConfirmPause] = useState<AgentSummary | null>(null);
-  const [busy, setBusy] = useState<string | null>(null);
+  const { busy: switching, control } = useAgentControl();
+  const [working, setBusy] = useState<string | null>(null), busy = working ?? switching;
   const [deleting, setDeleting] = useState<AgentSummary | null>(null);
   const [confirmName, setConfirmName] = useState("");
   const [confirmDisconnect, setConfirmDisconnect] = useState<AgentSummary | null>(null);
@@ -34,11 +37,6 @@ export default function AgentsPage() {
     if (!deleting) return;
     setBusy(deleting.id);
     try { await callFunction("account", { action: "delete_agent", agent_id: deleting.id, confirm_name: confirmName }); toast.success(`${deleting.name} deleted`); setDeleting(null); setConfirmName(""); qc.invalidateQueries({ queryKey: ["agents"] }); }
-    catch (e) { toast.error((e as Error).message); } finally { setBusy(null); }
-  };
-  const control = async (a: AgentSummary, action: "pause" | "resume") => {
-    setBusy(a.id);
-    try { await callFunction("agent-control", { agent_id: a.id, action }); toast.success(action === "pause" ? "Agent paused" : "Agent is live again"); qc.invalidateQueries({ queryKey: ["agents"] }); }
     catch (e) { toast.error((e as Error).message); } finally { setBusy(null); }
   };
   const disconnect = async (a: AgentSummary) => {
@@ -62,9 +60,9 @@ export default function AgentsPage() {
                 <div className="flex items-start justify-between gap-3">
                   <div className="flex items-center gap-3">
                     <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-accent text-accent-foreground"><Bot className="h-5 w-5" /></span>
-                    <div><p className="font-semibold">{a.name}</p><p className="text-sm capitalize text-muted-foreground">{a.type} agent</p></div>
+                    <div><Link to={`/app/agents/${a.id}`} className="font-semibold hover:underline">{a.name}</Link><p className="text-sm text-muted-foreground">{skillNames(a)}</p></div>
                   </div>
-                  <div className="flex items-center gap-1"><span className={cn("rounded-full px-2.5 py-0.5 text-xs font-medium", a.status === "live" && waLoggedOut(a) ? "bg-destructive/10 text-destructive" : a.status === "live" ? "bg-success/10 text-success" : a.status === "paused" ? "bg-warning/10 text-warning" : "bg-muted text-muted-foreground")}>{a.status === "live" && waLoggedOut(a) ? "WhatsApp disconnected" : a.status === "live" ? "● Live" : a.status === "paused" && a.pause_reason === "no_credits" ? "Paused · out of credits" : a.status === "paused" && a.pause_reason === "admin" ? "Paused by BuildStart" : a.status === "paused" && a.pause_reason === "cycle_ended" ? "Paused · package ended" : a.status}</span>
+                  <div className="flex items-center gap-1"><AgentStatus agent={a} />
                     {canDelete && (
                       <DropdownMenu>
                         <DropdownMenuTrigger asChild><Button size="icon" variant="ghost" className="h-7 w-7" aria-label={`More actions for ${a.name}`}><MoreHorizontal className="h-4 w-4" /></Button></DropdownMenuTrigger>
@@ -75,13 +73,12 @@ export default function AgentsPage() {
                 </div>
                 <p className={cn("mt-4 text-sm", a.wa_status === "logged_out" ? "text-destructive" : "text-muted-foreground")}>{WA[a.wa_status]}{a.wa_phone ? ` · ${a.wa_phone}` : ""}</p>
                 <div className="mt-4 flex flex-wrap gap-2">
-                  {a.status === "draft" || a.status === "ready" ? <Button size="sm" asChild><Link to={`/app/agents/${a.id}/${a.status === "draft" ? "build" : "voice"}`}>Continue setup</Link></Button> : null}
+                  {inSetup(a) ? <Button size="sm" asChild><Link to={`/app/agents/${a.id}/setup`}>Continue setup</Link></Button> : <Button size="sm" variant="outline" asChild><Link to={`/app/agents/${a.id}`}>Open</Link></Button>}
                   {a.status === "live" && <Button size="sm" variant="outline" onClick={() => setConfirmPause(a)} disabled={busy === a.id}><Pause className="mr-1 h-3.5 w-3.5" />Pause</Button>}
                   {a.status === "paused" && <Button size="sm" onClick={() => control(a, "resume")} disabled={busy === a.id}>{busy === a.id ? <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" /> : <Play className="mr-1 h-3.5 w-3.5" />}Resume</Button>}
                   {a.wa_status === "connected"
                     ? canDelete && <Button size="sm" variant="outline" className="text-destructive hover:text-destructive" onClick={() => setConfirmDisconnect(a)} disabled={busy === a.id}><Unplug className="mr-1 h-3.5 w-3.5" />Disconnect WhatsApp</Button>
-                    : a.status !== "draft" && <Button size="sm" variant="outline" asChild><Link to={`/app/agents/${a.id}/connect`}><Smartphone className="mr-1 h-3.5 w-3.5" />Connect WhatsApp</Link></Button>}
-                  <Button size="sm" variant="ghost" asChild><Link to={`/app/agents/${a.id}/voice`}>Voice & settings</Link></Button>
+                    : !inSetup(a) && <Button size="sm" variant="outline" asChild><Link to={`/app/agents/${a.id}/connect`}><Smartphone className="mr-1 h-3.5 w-3.5" />Connect WhatsApp</Link></Button>}
                 </div>
               </div>
             ))}

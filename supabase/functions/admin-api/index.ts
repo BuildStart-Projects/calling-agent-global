@@ -408,7 +408,7 @@ serveHandler("admin-api", async (req) => {
     must(await db.from("prompt_templates").update({ active: false }).eq("key", key).neq("version", version));
     must(await db.from("prompt_templates").update({ active: true }).eq("key", key).eq("version", version));
     // Agents compiled from this template pick it up on their next compile; mark all for the sweep.
-    if (/^(calling|messaging|elevenlabs)\./.test(key)) await db.from("agent_blueprints").update({ pending_compile: true }).neq("agent_id", "00000000-0000-0000-0000-000000000000");
+    if (/^(calling|messaging|elevenlabs|skill|core)\./.test(key)) await db.from("agent_blueprints").update({ pending_compile: true }).neq("agent_id", "00000000-0000-0000-0000-000000000000");
   }
 });
 

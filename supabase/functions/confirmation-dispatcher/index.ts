@@ -1,5 +1,5 @@
 // Runs every minute (pg_cron bs-confirmation-dispatcher). Confirmation calls for bookings and orders:
-//  1. Queues automatic day-before confirmations for booking agents (auto_confirm_calls, day window in business time).
+//  1. Queues automatic day-before confirmations for agents with the Bookings skill on (auto_confirm_calls, day window in business time).
 //  2. Places queued calls in priority order (soonest booking / oldest order first), at most one new dial per agent per
 //     run, only when the agent has no other automated call in progress (campaigns, callbacks, confirmations), with a
 //     gap between dials and a daily cap, inside calling hours. Same line as the customer's last call (landline for
@@ -13,6 +13,7 @@ import { hasCredits } from "../_shared/credits.ts";
 import { getMarket, localState } from "../_shared/entitlements.ts";
 import { landlineFor } from "../_shared/landline.ts";
 import { platformSetting } from "../_shared/campaigns.ts";
+import { agentsConfirming } from "../_shared/skills/registry.ts";
 import { validTz } from "../_shared/callbacks.ts";
 import {
   autoConfirmWindow, callingWindow, confirmationContext, confirmationGreeting, confirmProfile, confirmSettings, enqueueBooking,
@@ -60,13 +61,14 @@ serveHandler("confirmation-dispatcher", async (req, { requestId }) => {
   return json(req, stats);
 });
 
-/** Queues today's day-before confirmations (booking agents with auto_confirm_calls on). */
+/** Queues today's day-before confirmations (agents with Bookings and auto_confirm_calls on). */
 async function queueAutomatic(db: Db, now: Date, s: Awaited<ReturnType<typeof confirmSettings>>): Promise<number> {
-  const { data: settings } = await db.from("booking_settings").select("agent_id,timezone,auto_confirm_calls, agent:agents!inner(id,workspace_id,type,status)").eq("auto_confirm_calls", true);
+  const { data: settings } = await db.from("booking_settings").select("agent_id,timezone,auto_confirm_calls, agent:agents!inner(id,workspace_id,status)").eq("auto_confirm_calls", true);
+  const booking = await agentsConfirming(db, "booking"); // Bookings on, as the main skill or a helper
   let n = 0;
   for (const bs of settings ?? []) {
     const agent = (bs as any).agent;
-    if (!agent || agent.type !== "booking" || agent.status !== "live") continue;
+    if (!agent || !booking.has(agent.id) || agent.status !== "live") continue;
     const tz = validTz(bs.timezone);
     const { data: bookings } = await db.from("bookings").select("*").eq("agent_id", bs.agent_id).eq("is_test", false).in("status", ["pending", "confirmed"])
       .is("customer_confirmed_at", null).gte("starts_at", new Date(+now + 2 * 3600_000).toISOString()).lt("starts_at", new Date(+now + 50 * 3600_000).toISOString()).limit(200);

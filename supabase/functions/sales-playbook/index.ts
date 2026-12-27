@@ -6,8 +6,10 @@ import { serveHandler, HttpError, json, readJson } from "../_shared/http.ts";
 import { requireAgentAccess } from "../_shared/supabase.ts";
 import { loadCompileContext } from "../_shared/compiler.ts";
 import { compileAgent } from "../_shared/compile-agent.ts";
-import { generateSalesPlaybook, savePlaybook } from "../_shared/sales-playbook-writer.ts";
-import { cleanPlaybook, playbookFileProblem } from "../_shared/sales-playbook.ts";
+import { generateSalesPlaybook, savePlaybook } from "../_shared/skills/sales/playbook-writer.ts";
+import { cleanPlaybook, playbookFileProblem } from "../_shared/skills/sales/playbook.ts";
+import { saveField } from "../_shared/agent-changes.ts";
+import { loadAgentSkills } from "../_shared/skills/registry.ts";
 import { chargeUsage } from "../_shared/credits.ts";
 import { requireGate } from "../_shared/entitlements.ts";
 import { enforceRateLimit } from "../_shared/ratelimit.ts";
@@ -27,7 +29,7 @@ serveHandler("sales-playbook", async (req) => {
   if (!parsed.success) throw new HttpError(400, "invalid", "Invalid request.");
   const body = parsed.data;
   const { db, agent, workspace, user } = await requireAgentAccess(req, body.agent_id, ["owner", "admin", "member"]);
-  if (agent.type !== "sales") throw new HttpError(400, "not_sales", "Only Sales agents have a sales playbook.");
+  if (!(await loadAgentSkills(db, agent.id)).main.skill.playbook) throw new HttpError(400, "not_sales", "Only Sales agents have a sales playbook.");
 
   if (body.action === "upload") {
     await enforceRateLimit(db, `sales-playbook-upload:${user.id}`, 30, 3600, "Too many uploads. Please try again in a while.");
@@ -61,7 +63,7 @@ serveHandler("sales-playbook", async (req) => {
   // save: owner edits are the source of truth (no number check), cleaned to the same shape and limits.
   const { playbook } = cleanPlaybook(body.playbook ?? {});
   if (!playbook) throw new HttpError(400, "empty", "Add at least one customer type with something to pitch to them.");
-  const { data: bp } = await db.from("agent_blueprints").select("data,field_meta,version").eq("agent_id", agent.id).single();
+  const { data: bp } = await db.from("agent_blueprints").select("data").eq("agent_id", agent.id).single();
   const prev = (bp?.data?.sales_playbook?.meta ?? {}) as Record<string, string>;
   const now = new Date().toISOString();
   playbook.meta = {
@@ -69,32 +71,15 @@ serveHandler("sales-playbook", async (req) => {
     status: body.approve ? "approved" : prev.status === "approved" ? "approved" : "draft",
     ...(body.approve ? { approved_at: now } : {}),
   } as typeof playbook.meta;
-  const data = { ...(bp?.data ?? {}), sales_playbook: playbook };
-  const meta = { ...(bp?.field_meta ?? {}), sales_playbook: { source: "user", locked: true, updated_at: now } };
-  const version = (bp?.version ?? 0) + 1;
-  await db.from("agent_blueprints").update({ data, field_meta: meta, version, pending_compile: true }).eq("agent_id", agent.id);
-  await db.from("agent_blueprint_versions").insert({ agent_id: agent.id, version, snapshot: { blueprint: data }, change_summary: body.approve ? "Approved the sales playbook" : "Edited the sales playbook", changed_by: "user" });
+  const change_id = await saveField(db, agent.id, "sales_playbook", playbook, { summary: body.approve ? "Approved the sales playbook" : "Edited the sales playbook", skill: "sales" });
   await compileAgent(db, agent.id).catch((e) => console.error(JSON.stringify({ fn: "sales-playbook", agent: agent.id, compile_error: String(e) })));
-  return json(req, { ok: true, playbook });
+  return json(req, { ok: true, playbook, change_id });
 });
 
 /** Stores (or removes) the owner's file exactly as uploaded. The drafted playbook is left as it is. */
 async function saveFile(db: SupabaseClient, agentId: string, file: { filename: string; content: string; uploaded_at: string } | null) {
-  const { data: bp, error } = await db.from("agent_blueprints").select("data,field_meta,version").eq("agent_id", agentId).single();
-  if (error || !bp) throw new HttpError(500, "load_failed", "Couldn't load your agent. Please try again.");
-  const { sales_playbook_file: _file, ...data } = (bp.data ?? {}) as Record<string, unknown>;
-  const { sales_playbook_file: _meta, ...meta } = (bp.field_meta ?? {}) as Record<string, unknown>;
-  if (file) {
-    data.sales_playbook_file = file;
-    meta.sales_playbook_file = { source: "user", locked: true, updated_at: file.uploaded_at }; // the Orchestrator can't change it
-  }
-  const version = (bp.version ?? 0) + 1;
-  const { error: saveError } = await db.from("agent_blueprints").update({ data, field_meta: meta, version, pending_compile: true }).eq("agent_id", agentId);
-  if (saveError) throw new HttpError(500, "save_failed", "Couldn't save the playbook. Please try again.");
-  await db.from("agent_blueprint_versions").insert({
-    agent_id: agentId, version, snapshot: { blueprint: data }, changed_by: "user",
-    change_summary: file ? `Uploaded a sales playbook (${file.filename})` : "Removed the uploaded sales playbook",
-  });
+  // Locked: the setup chat can't change it.
+  await saveField(db, agentId, "sales_playbook_file", file, { summary: file ? `Uploaded a sales playbook (${file.filename})` : "Removed the uploaded sales playbook", skill: "sales" });
 }
 
 /**

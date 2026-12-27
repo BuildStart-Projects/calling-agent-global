@@ -1,4 +1,5 @@
 // Receives signed events from the Go engine (platform = global). See IMPLEMENTATION_PLAN.md §3.2.
+import { fromCtx, madeBefore, origin } from "../_shared/links.ts";
 import { onCampaignCall } from "../_shared/campaign-results.ts";
 import { serveHandler, HttpError, json, log } from "../_shared/http.ts";
 import { serviceClient } from "../_shared/supabase.ts";
@@ -12,6 +13,7 @@ import { render, template } from "../_shared/templating.ts";
 import { handoff, notify } from "../_shared/runtime-tools.ts";
 import { applyCallbackResult } from "../_shared/callback-results.ts";
 import { applyConfirmationResult } from "../_shared/confirmations.ts";
+import { outcomeFromTools } from "../_shared/skills/registry.ts";
 import { loadCompileContext, knowledgeBlocks } from "../_shared/compiler.ts";
 
 type Env = { event_id: string; event: string; occurred_at: string; session_id: string; business_id: string; data: Record<string, any> };
@@ -246,11 +248,13 @@ async function onCallCompleted(db: Db, agent: Record<string, any>, env: Env) {
   const handoffByTool = tools.some((t) => t.name === "handoff_to_human");
   // schedule_callback, or record_campaign_outcome "callback_requested", saved a callback.
   const callbackByTool = tools.some((t) => Boolean(t.result?.scheduled_call_id));
+  // What the tools really did comes first: an order or a booking made on this call.
+  const done = outcomeFromTools(tools);
   const { data: call } = await db.from("calls").upsert({
     agent_id: agent.id, workspace_id: agent.workspace_id, engine_call_id: d.call_id, contact_id: contact?.id ?? null,
     direction, caller_number: phone ?? d.caller_number, started_at: iso(d.started_at), connected_at: iso(d.connected_at), ended_at: iso(d.ended_at),
     duration_seconds: Number(d.duration_seconds ?? 0), transcript: d.transcripts ?? [], tool_invocations: tools,
-    outcome: callbackByTool ? "callback_scheduled" : handoffByTool ? "handoff" : tools.some((t) => t.name === "capture_lead") ? "lead" : "answered",
+    outcome: done ?? (callbackByTool ? "callback_scheduled" : handoffByTool ? "handoff" : tools.some((t) => t.name === "capture_lead") ? "lead" : "answered"),
     campaign_target_id: d.client_ref ?? null,
     channel: d.channel === "landline" ? "landline" : "whatsapp",
     // Calls with the local voice report provider, cost, reply times and interruptions; Gemini calls send nothing.
@@ -296,9 +300,12 @@ async function summarizeCall(db: Db, agent: Record<string, any>, contact: any, c
   const s = parseJsonObject<any>(res.text);
   if (!s) return;
   const flags = Array.isArray(s.unsupported_claims) ? s.unsupported_claims.slice(0, 10) : [];
+  // Tools first, then the AI's reading of the call. It can't report a booking or an order for an agent without that skill.
+  const own = ctx.skills.on.flatMap((x) => x.skill.outcomes.map((o) => o.outcome));
+  const read = ["lead", "answered", "handoff", ...own].includes(s.outcome) ? s.outcome : "answered";
   await db.from("calls").update({
     summary: String(s.summary ?? "").slice(0, 1200), flags,
-    outcome: callbackByTool ? "callback_scheduled" : handoffByTool || s.handoff_requested ? "handoff" : ["booked", "ordered", "lead", "answered", "handoff"].includes(s.outcome) ? s.outcome : "answered",
+    outcome: outcomeFromTools((d.tool_invocations ?? []) as Array<{ name: string; result?: any }>) ?? (callbackByTool ? "callback_scheduled" : handoffByTool || s.handoff_requested ? "handoff" : read),
   }).eq("id", callRowId);
   if (s.customer_name && contact && !contact.name) await db.from("contacts").update({ name: String(s.customer_name).slice(0, 80) }).eq("id", contact.id);
 
@@ -312,6 +319,9 @@ async function summarizeCall(db: Db, agent: Record<string, any>, contact: any, c
     await db.from("dnc_list").upsert({ workspace_id: agent.workspace_id, phone_e164: contact.phone_e164, reason: "requested_on_call" });
   }
   if (s.lead && !(d.tool_invocations ?? []).some((x: any) => x.name === "capture_lead")) {
-    await db.from("leads").insert({ agent_id: agent.id, workspace_id: agent.workspace_id, contact_id: contact?.id ?? null, intent: String(s.lead.intent ?? "call_request").slice(0, 60), summary: String(s.lead.details ?? s.summary ?? "").slice(0, 1000), urgency: ["low", "normal", "high"].includes(s.lead.urgency) ? s.lead.urgency : "normal", source: "call" });
+    const intent = String(s.lead.intent ?? "call_request").slice(0, 60);
+    const from = fromCtx({ db, agent, contact, callId: d.call_id }), made = await madeBefore(from, intent);
+    // A booking or order from this call already has its lead: nothing to add.
+    if (!made.leadId) await db.from("leads").insert({ agent_id: agent.id, workspace_id: agent.workspace_id, contact_id: contact?.id ?? null, intent, summary: String(s.lead.details ?? s.summary ?? "").slice(0, 1000), urgency: ["low", "normal", "high"].includes(s.lead.urgency) ? s.lead.urgency : "normal", source: "call", ...origin(from), ...made.values });
   }
 }

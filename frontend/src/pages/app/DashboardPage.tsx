@@ -1,7 +1,7 @@
 import { Link } from "react-router-dom";
 import { motion } from "framer-motion";
 import {
-  ArrowRight, Bot, CalendarCheck, CheckCircle2, Circle, MessageCircle, Phone, Plus, QrCode, Smartphone, Sparkles, UserRoundCheck, Zap,
+  ArrowRight, Bot, CalendarCheck, CheckCircle2, Circle, MessageCircle, Phone, Plus, QrCode, Sparkles, UserRoundCheck, Zap,
 } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
@@ -9,7 +9,8 @@ import { supabase } from "@/lib/supabase";
 import { Skeleton } from "@/components/ui/skeleton";
 import { PageBody, PageHeader } from "@/components/common/PageHeader";
 import { useAuth } from "@/features/auth/AuthProvider";
-import { useAgents, waLoggedOut, type AgentSummary } from "@/features/agents/useAgents";
+import { inSetup, skillNames, useAgents, waLoggedOut, type AgentSummary } from "@/features/agents/useAgents";
+import { AgentStatus } from "@/features/agents/AgentStatus";
 import { formatCredits } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { SETUP_TIME } from "@/config/marketing";
@@ -66,9 +67,9 @@ function FirstAgentHero() {
       <div className="relative max-w-xl">
         <span className="inline-flex items-center gap-1.5 rounded-full bg-accent px-3 py-1 text-xs font-medium text-accent-foreground"><Sparkles className="h-3.5 w-3.5" />Takes {SETUP_TIME}</span>
         <h2 className="mt-4 text-2xl font-semibold sm:text-3xl">Create your first AI agent</h2>
-        <p className="mt-2 text-muted-foreground">Answer a few quick questions, pick a voice and scan a QR code. Your agent will answer calls and WhatsApp messages for you.</p>
+        <p className="mt-2 text-muted-foreground">Choose what she does, tell her about your business and scan a QR code. She will answer calls and WhatsApp messages for you.</p>
         <div className="mt-6 grid gap-3 sm:grid-cols-3">
-          {[[MessageCircle, "Chat with our AI"], [Smartphone, "Pick a voice"], [QrCode, "Scan a QR code"]].map(([Icon, t], i) => {
+          {[[Sparkles, "Choose her skills"], [MessageCircle, "Teach her"], [QrCode, "Scan a QR code"]].map(([Icon, t], i) => {
             const I = Icon as typeof MessageCircle;
             return (
               <div key={t as string} className="flex items-center gap-3 rounded-xl border bg-background/60 p-3 text-sm">
@@ -120,29 +121,19 @@ function Kpis() {
   );
 }
 
-const STATUS: Record<AgentSummary["status"], { label: string; className: string }> = {
-  draft: { label: "Draft", className: "bg-muted text-muted-foreground" },
-  ready: { label: "Ready", className: "bg-info/10 text-info" },
-  live: { label: "Live", className: "bg-success/10 text-success" },
-  paused: { label: "Paused", className: "bg-warning/10 text-warning" },
-};
-
 function AgentCard({ agent }: { agent: AgentSummary }) {
-  const loggedOut = waLoggedOut(agent);
-  // A live agent whose WhatsApp was logged out doesn't answer WhatsApp calls or messages: never show it as plainly live.
-  const s = loggedOut && agent.status === "live" ? { label: "WhatsApp disconnected", className: "bg-destructive/10 text-destructive" } : STATUS[agent.status];
-  const to = loggedOut && agent.status !== "draft" ? "connect" : agent.status === "draft" ? "build" : "voice";
+  const setup = inSetup(agent), loggedOut = waLoggedOut(agent) && !setup;
   return (
-    <Link to={`/app/agents/${agent.id}/${to}`} className="surface group block p-5 transition-colors hover:border-brand-500/50">
+    <Link to={`/app/agents/${agent.id}${setup ? "/setup" : loggedOut ? "/connect" : ""}`} className="surface group block p-5 transition-colors hover:border-brand-500/50">
       <div className="flex items-start justify-between">
         <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-accent text-accent-foreground"><Bot className="h-5 w-5" /></div>
-        <span className={cn("rounded-full px-2.5 py-0.5 text-xs font-medium", s.className)}>{agent.status === "live" && !loggedOut && "● "}{s.label}</span>
+        <AgentStatus agent={agent} />
       </div>
       <p className="mt-4 font-semibold">{agent.name}</p>
-      <p className="text-sm text-muted-foreground"><span className="capitalize">{agent.type} agent</span> · {agent.wa_phone ?? "WhatsApp not connected"}</p>
+      <p className="text-sm text-muted-foreground">{skillNames(agent)} · {agent.wa_phone ?? "WhatsApp not connected"}</p>
       {loggedOut && <p className="mt-2 text-sm text-destructive">WhatsApp logged this number out. Reconnect it to answer WhatsApp calls and messages again.</p>}
       <p className="mt-4 inline-flex items-center text-sm font-medium text-brand-700 dark:text-brand-300">
-        {loggedOut && agent.status !== "draft" ? "Reconnect WhatsApp" : agent.status === "draft" ? "Continue setup" : "Open"} <ArrowRight className="ml-1 h-4 w-4 transition-transform group-hover:translate-x-1" />
+        {loggedOut ? "Reconnect WhatsApp" : setup ? "Continue setup" : "Open"} <ArrowRight className="ml-1 h-4 w-4 transition-transform group-hover:translate-x-1" />
       </p>
     </Link>
   );
@@ -168,7 +159,7 @@ function SetupChecklist({ agent, emailVerified }: { agent: AgentSummary; emailVe
   const steps = [
     { label: "Create your agent", done: true },
     { label: "Verify your email", done: emailVerified },
-    { label: "Teach it about your business", done: agent.status !== "draft" },
+    { label: "Teach her about your business", done: agent.status !== "draft" },
     { label: "Connect WhatsApp", done: agent.wa_status === "connected" },
     { label: "Go live", done: agent.status === "live" },
   ];
@@ -189,7 +180,7 @@ function SetupChecklist({ agent, emailVerified }: { agent: AgentSummary; emailVe
           </li>
         ))}
       </ul>
-      <Button asChild size="sm" className="mt-5 w-full"><Link to={`/app/agents/${agent.id}/build`}>Continue <ArrowRight className="ml-1 h-4 w-4" /></Link></Button>
+      <Button asChild size="sm" className="mt-5 w-full"><Link to={`/app/agents/${agent.id}${inSetup(agent) ? "/setup" : ""}`}>Continue <ArrowRight className="ml-1 h-4 w-4" /></Link></Button>
     </div>
   );
 }

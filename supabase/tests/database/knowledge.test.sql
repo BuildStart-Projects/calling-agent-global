@@ -8,11 +8,11 @@ set local role authenticated;
 set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","role":"authenticated"}';
 set local request.jwt.claim.sub = '44444444-4444-4444-4444-444444444444';
 
-create temp table a on commit drop as select public.create_agent('booking', 'Bella') as id;
+create temp table a on commit drop as select public.new_agent('booking', 'Bella') as id;
 grant select on a to authenticated;
 
 select is((select count(*)::int from public.channel_configs where agent_id = (select id from a)), 2, 'agent gets calling + messaging configs');
-select is((select timezone from public.booking_settings where agent_id = (select id from a)), 'America/New_York', 'booking settings use workspace timezone');
+select ok((select synced_from_calling from public.channel_configs where agent_id = (select id from a) and channel = 'messaging'), 'WhatsApp chat starts with the language and style of calls');
 
 -- Owner adds an item: gets a short ref and is locked (user source).
 insert into public.catalog_items (agent_id, kind, name, price_minor, duration_minutes, ref) values ((select id from a), 'service', 'Haircut', 4000, 45, '');

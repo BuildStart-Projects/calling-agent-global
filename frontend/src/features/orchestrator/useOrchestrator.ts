@@ -1,149 +1,189 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+// The setup chat: loads the conversation, sends a message and reads the reply as it is written. What was saved, what
+// needs a yes or no, and what was found in a file come as events and are kept with the message.
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/lib/supabase";
+import { refreshAgent, setSetup, type Live, type Setup } from "@/features/agents/useAgentSetup";
 
-export type OrchestratorMode = "onboarding" | "knowledge" | "campaign_script";
-export type ChatMessage = {
-  id: string;
-  role: "user" | "assistant";
-  content: string;
-  suggestions?: string[];
-  questionIndex?: number | null;
-  refused?: boolean;
-  attachments?: Array<{ id: string; filename: string }>;
-  pending?: boolean;
-};
-export type Readiness = { score: number; missing: string[]; questions_asked: number; max_questions: number; completed: boolean };
+export type OrchestratorMode = "onboarding" | "knowledge" | "campaign_script" | "skill";
+export type Line = { label: string; text: string };
+export type SavedEvent = { type: "saved"; change_id: string | null; lines: Line[]; live: Live; undone?: boolean };
+export type ConfirmEvent = { type: "confirm"; lines: Line[]; answer?: "yes" | "no" };
+export type SuggestionsEvent = { type: "suggestions"; source: string; items: Array<{ label: string; text: string; added?: boolean }> };
 export type DoneInfo = { summary: string; defaults_applied: string[]; recommended_next: string[] };
+export type ChatEvent = SavedEvent | ConfirmEvent | SuggestionsEvent | { type: "why"; text: string } | ({ type: "done" } & DoneInfo) | { type: "blueprint_patch"; path: string };
+export type ChatMessage = {
+  id: string; role: "user" | "assistant"; content: string; suggestions?: string[]; questionIndex?: number | null; refused?: boolean;
+  attachments?: Array<{ id: string; filename: string }>; events: ChatEvent[]; /** Saved on the server under this id. */ stored?: boolean;
+};
+export type Readiness = { score: number; setup: Setup | null; questions_asked: number; max_questions: number; completed: boolean };
+type Reply = { text: string; question: { text: string; suggestions: string[]; index: number | null } | null; refused: boolean; events: ChatEvent[] };
+type Outgoing = { message: string | null; attachments: Array<{ id: string; filename: string }>; confirm?: boolean };
 
-type StreamState = { text: string; question: { text: string; suggestions: string[]; index: number | null; max: number | null } | null; refused: string | null };
+const EMPTY: Reply = { text: "", question: null, refused: false, events: [] };
+const RETRY_EVERY = 30_000, RETRIES = 10;
+export const eventOf = <T extends ChatEvent["type"]>(m: Pick<ChatMessage, "events"> | undefined, type: T) => m?.events.find((e): e is Extract<ChatEvent, { type: T }> => e.type === type);
+const lastAssistant = (l: ChatMessage[]) => [...l].reverse().find((m) => m.role === "assistant");
 
-export function useOrchestrator(agentId: string | undefined, mode: OrchestratorMode) {
+/** Reads the events from the reply's stream, one block at a time. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- every event has its own shape
+export async function readEvents(body: ReadableStream<Uint8Array>, on: (event: string, data: any) => void) {
+  const reader = body.getReader(), decoder = new TextDecoder();
+  let buf = "";
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) return;
+    buf += decoder.decode(value, { stream: true });
+    for (let i; (i = buf.indexOf("\n\n")) >= 0;) {
+      const block = buf.slice(0, i);
+      buf = buf.slice(i + 2);
+      const event = /^event: (.+)$/m.exec(block)?.[1], data = /^data: (.*)$/m.exec(block)?.[1];
+      if (event && data != null) on(event, JSON.parse(data));
+    }
+  }
+}
+
+export function useOrchestrator(agentId: string, mode: OrchestratorMode, o: { skillKey?: string; autoStart?: boolean } = {}) {
+  const { skillKey, autoStart = mode === "onboarding" } = o;
   const qc = useQueryClient();
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [loadingHistory, setLoadingHistory] = useState(true);
   const [streaming, setStreaming] = useState(false);
-  const [stream, setStream] = useState<StreamState>({ text: "", question: null, refused: null });
+  const [stream, setStream] = useState<Reply>(EMPTY);
   const [readiness, setReadiness] = useState<Readiness | null>(null);
-  const [done, setDone] = useState<DoneInfo | null>(null);
   const [error, setError] = useState<string | null>(null);
+  /** The AI can't be reached: tried again by itself, then with a button. */
+  const [aiDown, setAiDown] = useState<"retrying" | "gave_up" | null>(null);
   const [patchedPaths, setPatchedPaths] = useState<Record<string, number>>({});
-  const sessionId = useRef<string | null>(null);
-  const invalidateTimer = useRef<number>();
-  const started = useRef(false);
+  const sessionId = useRef<string | null>(null), busy = useRef(false), started = useRef(false), tries = useRef(0), alive = useRef(true), turn = useRef(0);
+  const retryTimer = useRef<number>(), refreshTimer = useRef<number>();
+  /** What the button after an error sends again. */
+  const again = useRef<Outgoing | null>(null);
 
-  const invalidateKnowledge = useCallback(() => {
-    window.clearTimeout(invalidateTimer.current);
-    invalidateTimer.current = window.setTimeout(() => qc.invalidateQueries({ queryKey: ["knowledge", agentId] }), 250);
+  const refresh = useCallback(() => {
+    window.clearTimeout(refreshTimer.current);
+    refreshTimer.current = window.setTimeout(() => refreshAgent(qc, agentId), 250);
   }, [qc, agentId]);
+  useEffect(() => { alive.current = true; return () => { alive.current = false; window.clearTimeout(retryTimer.current); }; }, []);
 
-  // Load the latest session + history for this mode.
+  const findSession = useCallback(async () => {
+    let q = supabase.from("orchestrator_sessions").select("id,status,questions_asked,max_questions").eq("agent_id", agentId).eq("mode", mode);
+    if (skillKey) q = q.eq("skill_key", skillKey);
+    return (await q.order("created_at", { ascending: false }).limit(1).maybeSingle()).data;
+  }, [agentId, mode, skillKey]);
+
   useEffect(() => {
-    if (!agentId) return;
     let cancelled = false;
     (async () => {
       setLoadingHistory(true);
-      const { data: session } = await supabase.from("orchestrator_sessions").select("id,status,questions_asked,max_questions")
-        .eq("agent_id", agentId).eq("mode", mode).order("created_at", { ascending: false }).limit(1).maybeSingle();
+      const session = await findSession();
       if (cancelled) return;
       if (session) {
         sessionId.current = session.id;
-        const { data: rows } = await supabase.from("orchestrator_messages").select("id,role,content,suggestions,question_index,refused,attachments")
+        const { data: rows } = await supabase.from("orchestrator_messages").select("id,role,content,suggestions,question_index,refused,attachments,events")
           .eq("session_id", session.id).order("created_at", { ascending: true });
         if (cancelled) return;
         setMessages((rows ?? []).filter((r) => r.role !== "system_note").map((r) => ({
-          id: r.id, role: r.role as "user" | "assistant", content: r.content, suggestions: r.suggestions as string[],
-          questionIndex: r.question_index, refused: r.refused, attachments: r.attachments as ChatMessage["attachments"],
+          id: r.id, stored: true, role: r.role as ChatMessage["role"], content: r.content, suggestions: (r.suggestions ?? []) as string[],
+          questionIndex: r.question_index, refused: r.refused, attachments: r.attachments as ChatMessage["attachments"], events: (Array.isArray(r.events) ? r.events : []) as ChatEvent[],
         })));
-        setReadiness((prev) => prev ?? { score: 0, missing: [], questions_asked: session.questions_asked, max_questions: session.max_questions, completed: session.status === "completed" });
+        setReadiness({ score: 0, setup: null, questions_asked: session.questions_asked, max_questions: session.max_questions, completed: session.status === "completed" });
       }
       setLoadingHistory(false);
     })();
     return () => { cancelled = true; };
-  }, [agentId, mode]);
+  }, [findSession]);
 
-  const send = useCallback(async (message: string | null, attachments: Array<{ id: string; filename: string }> = []) => {
-    if (!agentId || streaming) return;
-    setError(null);
-    setDone(null);
-    if (message || attachments.length) {
-      setMessages((m) => [...m, { id: `local-${Date.now()}`, role: "user", content: message ?? "", attachments }]);
-    }
-    setStreaming(true);
-    setStream({ text: "", question: null, refused: null });
-    const { data: { session } } = await supabase.auth.getSession();
-    let acc: StreamState = { text: "", question: null, refused: null };
+  /** Changes a saved event on the page (undone, answered, added). */
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- callers know which event they match
+  const patchEvent = useCallback((match: (e: ChatEvent, m: ChatMessage) => boolean, change: (e: any) => ChatEvent) =>
+    setMessages((l) => l.map((m) => (m.events.some((e) => match(e, m)) ? { ...m, events: m.events.map((e) => (match(e, m) ? change(e) : e)) } : m))), []);
+
+  const run = useCallback(async (out: Outgoing) => {
+    if (busy.current) return;
+    busy.current = true;
+    const mine = ++turn.current;
+    window.clearTimeout(retryTimer.current);
+    setError(null); setStreaming(true); setStream(EMPTY);
+    let reply = EMPTY, closed = false, down = false;
+    const show = (r: Reply) => { reply = r; setStream(r); };
+    /** The reply is complete: it becomes a message. */
+    const close = (id: string | null) => {
+      if (closed) return;
+      closed = true;
+      const content = [reply.text.trim(), reply.question?.text].filter(Boolean).join("\n\n");
+      if (content || reply.events.length) {
+        setMessages((l) => [...l, { id: id ?? `a-${Date.now()}`, stored: Boolean(id), role: "assistant", content, refused: reply.refused, suggestions: reply.question?.suggestions ?? [], questionIndex: reply.question?.index ?? null, events: reply.events }]);
+      }
+      setStream(EMPTY); setStreaming(false);
+    };
     try {
+      const { data: { session } } = await supabase.auth.getSession();
       const res = await fetch(`${import.meta.env.VITE_SUPABASE_URL}/functions/v1/orchestrator-chat`, {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${session?.access_token ?? ""}`,
-          apikey: import.meta.env.VITE_SUPABASE_ANON_KEY,
-        },
-        body: JSON.stringify({ agent_id: agentId, session_id: sessionId.current ?? undefined, mode, message, attachment_ids: attachments.map((a) => a.id) }),
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${session?.access_token ?? ""}`, apikey: import.meta.env.VITE_SUPABASE_ANON_KEY },
+        body: JSON.stringify({
+          agent_id: agentId, session_id: sessionId.current ?? undefined, mode, ...(skillKey ? { skill_key: skillKey } : {}), message: out.message,
+          attachment_ids: out.attachments.map((a) => a.id), ...(out.confirm === undefined ? {} : { confirm_change: out.confirm }),
+        }),
       });
-      if (!res.ok || !res.body) {
-        const j = await res.json().catch(() => null);
-        throw new Error(j?.error?.message ?? "Couldn't reach the assistant. Please try again.");
-      }
-      const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
-      let buf = "";
-      for (;;) {
-        const { value, done: finished } = await reader.read();
-        if (finished) break;
-        buf += value;
-        let idx;
-        while ((idx = buf.indexOf("\n\n")) >= 0) {
-          const block = buf.slice(0, idx);
-          buf = buf.slice(idx + 2);
-          const ev = /^event: (.+)$/m.exec(block)?.[1];
-          const raw = /^data: (.*)$/m.exec(block)?.[1];
-          if (!ev || raw == null) continue;
-          const data = JSON.parse(raw);
-          switch (ev) {
-            case "token": acc = { ...acc, text: acc.text + data.text }; setStream(acc); break;
-            case "question": acc = { ...acc, question: data }; setStream(acc); break;
-            case "refused": acc = { ...acc, refused: data.text, text: "" }; setStream(acc); break;
-            case "blueprint_patch":
-              setPatchedPaths((p) => ({ ...p, [String(data.path).split(".").slice(0, 2).join(".")]: Date.now(), [String(data.path).split(".")[0]!]: Date.now() }));
-              // The voice page must load the new greeting, not a cached one it could save back over it.
-              if (String(data.path).startsWith("calling.")) qc.removeQueries({ queryKey: ["channel-configs", agentId] });
-              invalidateKnowledge();
-              break;
-            case "readiness": setReadiness(data); break;
-            case "done": setDone(data); qc.invalidateQueries({ queryKey: ["agents"] }); break;
-            case "error": setError(data.message); break;
-          }
+      if (!res.ok || !res.body) throw new Error((await res.json().catch(() => null))?.error?.message ?? "Couldn't reach the assistant. Please try again.");
+      await readEvents(res.body, (event, data) => {
+        switch (event) {
+          case "token": show({ ...reply, text: reply.text + data.text }); break;
+          case "question": show({ ...reply, question: data, events: data.why ? [...reply.events, { type: "why", text: data.why }] : reply.events }); break;
+          case "refused": show({ ...reply, refused: true, text: data.text }); break;
+          case "saved": case "confirm": case "suggestions": show({ ...reply, events: [...reply.events, { ...data, type: event }] }); break;
+          case "done": show({ ...reply, events: [...reply.events, { ...data, type: "done" }] }); void qc.invalidateQueries({ queryKey: ["agents"] }); break;
+          case "blueprint_patch":
+            setPatchedPaths((p) => ({ ...p, [String(data.path)]: Date.now() }));
+            // The voice page must load the new greeting, not a cached one it could save back over it.
+            if (String(data.path).startsWith("calling.")) qc.removeQueries({ queryKey: ["channel-configs", agentId] });
+            refresh();
+            break;
+          case "live": patchEvent((e) => e.type === "saved" && e.change_id === data.change_id, (e) => ({ ...e, live: data.live })); break;
+          case "ai_unavailable": down = true; break;
+          case "readiness": setReadiness(data); if (data.setup) setSetup(qc, agentId, data.setup); close(data.message_id ?? null); busy.current = false; break; // the owner can already answer
+          case "error": again.current = { message: null, attachments: [] }; setError(data.message); break;
         }
-      }
-      const content = acc.refused ?? [acc.text.trim(), acc.question?.text].filter(Boolean).join("\n\n");
-      if (content) {
-        setMessages((m) => [...m, {
-          id: `a-${Date.now()}`, role: "assistant", content, refused: Boolean(acc.refused),
-          suggestions: acc.question?.suggestions ?? [], questionIndex: acc.question?.index ?? null,
-        }]);
-      }
-      if (!sessionId.current) {
-        const { data: s } = await supabase.from("orchestrator_sessions").select("id").eq("agent_id", agentId).eq("mode", mode).order("created_at", { ascending: false }).limit(1).maybeSingle();
-        sessionId.current = s?.id ?? null;
-      }
+      });
+      if (!sessionId.current) sessionId.current = (await findSession())?.id ?? null;
     } catch (e) {
+      again.current = out;
       setError((e as Error).message);
     } finally {
-      setStream({ text: "", question: null, refused: null });
-      setStreaming(false);
-      invalidateKnowledge();
+      close(null);
+      if (turn.current === mine) busy.current = false;
+      refresh();
     }
-  }, [agentId, mode, streaming, invalidateKnowledge, qc]);
+    if (!alive.current || turn.current !== mine) return;
+    if (!down) { tries.current = 0; setAiDown(null); return; }
+    // The message is saved. Try again every 30 seconds for 5 minutes.
+    if (tries.current++ < RETRIES) { setAiDown("retrying"); retryTimer.current = window.setTimeout(() => void run({ message: null, attachments: [] }), RETRY_EVERY); }
+    else setAiDown("gave_up");
+  }, [agentId, mode, skillKey, qc, refresh, findSession, patchEvent]);
 
-  // Auto-start an empty onboarding conversation.
+  const send = useCallback((message: string | null, attachments: Outgoing["attachments"] = []) => {
+    if (busy.current) return;
+    if (message || attachments.length) setMessages((l) => [...l, { id: `u-${Date.now()}`, role: "user", content: message ?? "", attachments, events: [] }]);
+    void run({ message, attachments });
+  }, [run]);
+  /** The buttons under "You set this yourself". */
+  const answerLocked = useCallback((yes: boolean) => {
+    if (busy.current) return;
+    patchEvent((e) => e.type === "confirm" && !e.answer, (e) => ({ ...e, answer: yes ? "yes" : "no" }));
+    setMessages((l) => [...l, { id: `u-${Date.now()}`, role: "user", content: yes ? "Yes, change it" : "No, keep it", events: [] }]);
+    void run({ message: null, attachments: [], confirm: yes });
+  }, [run, patchEvent]);
+  const retry = useCallback(() => { tries.current = 0; const out = aiDown ? null : again.current; again.current = null; void run(out ?? { message: null, attachments: [] }); }, [run, aiDown]);
+
   useEffect(() => {
-    if (!loadingHistory && mode === "onboarding" && messages.length === 0 && !started.current && agentId) {
-      started.current = true;
-      void send(null);
-    }
-  }, [loadingHistory, messages.length, mode, agentId, send]);
+    if (loadingHistory || !autoStart || messages.length || started.current) return;
+    started.current = true;
+    void run({ message: null, attachments: [] });
+  }, [loadingHistory, autoStart, messages.length, run]);
 
-  return { messages, loadingHistory, streaming, stream, readiness, done, error, patchedPaths, send, clearError: () => setError(null) };
+  const done = useMemo(() => (streaming ? null : eventOf(lastAssistant(messages), "done") ?? null), [messages, streaming]);
+  return { messages, loadingHistory, streaming, stream, readiness, done, error, aiDown, patchedPaths, send, answerLocked, retry, patchEvent };
 }
+export type Orchestrator = ReturnType<typeof useOrchestrator>;

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { formatDistanceToNow, format } from "date-fns";
 import { MapPin, MessageCircle, Phone, ShoppingBag, Store, Truck } from "lucide-react";
@@ -12,10 +13,12 @@ import { supabase } from "@/lib/supabase";
 import { formatMoney } from "@/lib/format";
 import { useAuth } from "@/features/auth/AuthProvider";
 import { cn } from "@/lib/utils";
+import { hasSkill, useAgents } from "@/features/agents/useAgents";
+import { FromLead } from "@/features/results/links";
 import { ConfirmAllButton, ConfirmByCallButton, ConfirmStatusBadge } from "@/features/confirm/ConfirmCall";
 
 type Order = {
-  id: string; ref: string; items: Array<{ name: string; qty: number; total_minor: number; options?: Record<string, string> }>; subtotal_minor: number; delivery_fee_minor: number;
+  id: string; agent_id: string; ref: string; items: Array<{ name: string; qty: number; total_minor: number; options?: Record<string, string> }>; subtotal_minor: number; delivery_fee_minor: number; discount_minor?: number; discount_note?: string | null;
   total_minor: number; currency: string; fulfillment: "delivery" | "pickup"; address: string | null; payment_method: string | null; customer_name: string | null;
   customer_phone: string | null; status: "new" | "confirmed" | "preparing" | "completed" | "cancelled"; source: string; notes: string | null; is_test: boolean; created_at: string;
   contact_id: string | null; customer_confirmed_at: string | null; confirm_call_status: string | null;
@@ -44,7 +47,15 @@ export default function OrdersPage() {
   const counts = useMemo(() => Object.fromEntries(TABS.map(([s]) => [s, (data ?? []).filter((o) => o.status === s).length])), [data]);
   const rows = (data ?? []).filter((o) => o.status === tab);
   const queuedCalls = (data ?? []).filter((o) => o.confirm_call_status === "queued").length;
-  const callable = (o: Order) => o.status === "new" && Boolean(o.customer_phone || o.contact_id);
+  const { data: agents } = useAgents(), several = (agents?.length ?? 0) > 1;
+  // An agent that no longer takes orders doesn't make confirmation calls for them either.
+  const takesOrders = (id: string) => { const a = agents?.find((x) => x.id === id); return Boolean(a && hasSkill(a, "order")); };
+  const [params, setParams] = useSearchParams(), wanted = params.get("open");
+  useEffect(() => {
+    if (!wanted) return;
+    void supabase.from("orders").select("*").eq("id", wanted).maybeSingle().then(({ data: o }) => { if (o) { setTab((o as Order).status); setOpen(o as Order); } setParams({}, { replace: true }); });
+  }, [wanted, setParams]);
+  const callable = (o: Order) => takesOrders(o.agent_id) && o.status === "new" && Boolean(o.customer_phone || o.contact_id);
   const setStatus = async (o: Order, status: Order["status"]) => {
     const { error } = await supabase.from("orders").update({ status }).eq("id", o.id);
     if (error) return toast.error("Couldn't update the order.");
@@ -52,14 +63,14 @@ export default function OrdersPage() {
   };
   return (
     <>
-      <PageHeader title="Orders" description="Orders taken by your agent on calls and WhatsApp." actions={<ConfirmAllButton kind="order" queuedCount={queuedCalls} />} />
+      <PageHeader title="Orders" description="Orders taken by your agent on calls and WhatsApp." actions={agents?.some((a) => hasSkill(a, "order")) ? <ConfirmAllButton kind="order" queuedCount={queuedCalls} /> : undefined} />
       <PageBody className="space-y-4">
         <div className="flex gap-1.5 overflow-x-auto">{TABS.map(([s, l]) => <button key={s} onClick={() => setTab(s)} className={cn("whitespace-nowrap rounded-full px-3 py-1.5 text-sm", tab === s ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground")}>{l}{counts[s] ? <span className="ml-1.5 tabular opacity-80">{counts[s]}</span> : null}</button>)}</div>
         {isLoading ? <Skeleton className="h-64 rounded-xl" /> : !rows.length ? <EmptyState icon={ShoppingBag} title={tab === "new" ? "No new orders" : `No ${tab} orders`} description="Orders appear here the moment a customer confirms one." /> : (
           <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
             {rows.map((o) => (
               <div key={o.id} role="button" tabIndex={0} onClick={() => setOpen(o)} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setOpen(o); } }} className="surface cursor-pointer p-4 text-left transition-colors hover:border-brand-500/50">
-                <div className="flex items-center justify-between"><span className="font-semibold">{o.ref}</span><span className="text-xs text-muted-foreground">{formatDistanceToNow(new Date(o.created_at), { addSuffix: true })}</span></div>
+                <div className="flex items-center justify-between"><span className="min-w-0 truncate"><span className="font-semibold">{o.ref}</span>{several && <span className="ml-2 text-xs text-muted-foreground">{agents!.find((a) => a.id === o.agent_id)?.name}</span>}</span><span className="text-xs text-muted-foreground">{formatDistanceToNow(new Date(o.created_at), { addSuffix: true })}</span></div>
                 <p className="mt-1 flex flex-wrap items-center gap-2 text-sm">{o.customer_name ?? "Customer"}<ConfirmStatusBadge status={o.confirm_call_status} confirmedAt={o.customer_confirmed_at} /></p>
                 <p className="mt-2 line-clamp-2 text-sm text-muted-foreground">{o.items.map((i) => `${i.qty}× ${i.name}`).join(", ")}</p>
                 <div className="mt-3 flex items-center justify-between">
@@ -76,15 +87,17 @@ export default function OrdersPage() {
         <SheetContent className="w-full overflow-y-auto sm:max-w-md">
           {open && (
             <>
-              <SheetHeader><SheetTitle className="flex flex-wrap items-center gap-2">Order {open.ref}<ConfirmStatusBadge status={open.confirm_call_status} confirmedAt={open.customer_confirmed_at} /></SheetTitle><p className="text-sm text-muted-foreground">{format(new Date(open.created_at), "PPp")} · via {open.source}</p></SheetHeader>
+              <SheetHeader><SheetTitle className="flex flex-wrap items-center gap-2">Order {open.ref}<ConfirmStatusBadge status={open.confirm_call_status} confirmedAt={open.customer_confirmed_at} /></SheetTitle><p className="text-sm text-muted-foreground">{format(new Date(open.created_at), "PPp")} · via {open.source}</p><div><FromLead kind="order" id={open.id} /></div></SheetHeader>
               <div className="mt-6 space-y-4 text-sm">
                 <div className="rounded-xl border p-4">
                   {open.items.map((i, idx) => <div key={idx} className="flex justify-between py-1"><span>{i.qty}× {i.name}{i.options && Object.keys(i.options).length ? <span className="text-muted-foreground"> ({Object.values(i.options).join(", ")})</span> : null}</span><span className="tabular">{formatMoney(i.total_minor, open.currency)}</span></div>)}
                   <div className="mt-2 space-y-1 border-t pt-2 text-muted-foreground">
                     <div className="flex justify-between"><span>Subtotal</span><span className="tabular">{formatMoney(open.subtotal_minor, open.currency)}</span></div>
+                    {open.discount_minor ? <div className="flex justify-between"><span>Discount</span><span className="tabular">−{formatMoney(open.discount_minor, open.currency)}</span></div> : null}
                     {open.fulfillment === "delivery" && <div className="flex justify-between"><span>Delivery</span><span className="tabular">{formatMoney(open.delivery_fee_minor, open.currency)}</span></div>}
                   </div>
                   <div className="mt-2 flex justify-between border-t pt-2 font-semibold"><span>Total</span><span className="tabular">{formatMoney(open.total_minor, open.currency)}</span></div>
+                  {open.discount_minor && open.discount_note ? <p className="mt-2 text-xs text-muted-foreground">Why the discount: {open.discount_note}</p> : null}
                 </div>
                 <div className="space-y-1.5 rounded-xl border p-4">
                   <p className="font-medium">{open.customer_name ?? "Customer"}</p>
