@@ -39,7 +39,7 @@ function words(text: string, locale: string) {
 
 const TEXTS = ["greeting", "callback_greeting", "missed_call_message"] as const;
 type TextKey = (typeof TEXTS)[number];
-type Edits = { language?: string; voice?: string; style?: ChannelConfig["persona_style"]; adapt?: boolean } & Partial<Record<TextKey, string>>;
+type Edits = { language?: string; voice?: string; style?: ChannelConfig["persona_style"]; adapt?: boolean; office?: boolean } & Partial<Record<TextKey, string>>;
 
 /** Her voice and language: step 3 of setup, and the Voice tab of the agent page. */
 export function VoiceEditor({ agentId: id, inSetup }: { agentId: string; inSetup: boolean }) {
@@ -55,6 +55,7 @@ export function VoiceEditor({ agentId: id, inSetup }: { agentId: string; inSetup
   const edit = (e: Edits) => setEdits((now) => ({ ...now, ...e }));
   const language = edits.language ?? calling?.language, voice = edits.voice ?? (calling && (calling.voice_name ?? "Aoede"));
   const style = edits.style ?? calling?.persona_style ?? "friendly", adapt = edits.adapt ?? calling?.adapt_language ?? true;
+  const office = edits.office ?? calling?.office_sound ?? false;
   const text = (k: TextKey) => edits[k] ?? calling?.[k] ?? "";
   const [sample, setSample] = useState("");
   const [filter, setFilter] = useState<(typeof FILTERS)[number]>("all");
@@ -147,6 +148,7 @@ export function VoiceEditor({ agentId: id, inSetup }: { agentId: string; inSetup
     const set = (key: string, value: unknown): ChangeInput => ({ target: "channel", key: `calling.${key}`, value });
     const ok = await save([
       set("language", language), set("voice_name", voice), set("persona_style", style), set("adapt_language", adapt),
+      ...(edits.office !== undefined ? [set("office_sound", office)] : []),
       // Changing the language clears the texts so they're written again in the new one.
       ...(languageChanged ? [...TEXTS, "off_topic_reply"].map((key) => set(key, null)) : TEXTS.filter((key) => edits[key] !== undefined).map((key) => set(key, text(key).trim() || null))),
     ], "Voice saved");
@@ -243,6 +245,14 @@ export function VoiceEditor({ agentId: id, inSetup }: { agentId: string; inSetup
           })}
         </div>
       </div>
+
+      {/* Only her local voice can have it. */}
+      {elVoices.length > 0 && (
+        <label className="mt-8 flex items-start gap-3 rounded-xl border p-4 text-sm">
+          <Switch checked={office} onCheckedChange={(v) => edit({ office: v })} className="mt-0.5" />
+          <span><span className="font-medium">Office background sound</span><br /><span className="text-muted-foreground">Callers hear a soft, distant office behind her during the whole call.</span></span>
+        </label>
+      )}
 
       <div className="mt-8 grid gap-6 md:grid-cols-2">
         <div className="space-y-1.5">

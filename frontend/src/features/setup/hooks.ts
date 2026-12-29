@@ -5,7 +5,7 @@ export type ChannelConfig = {
   agent_id: string; channel: "calling" | "messaging"; language: string; adapt_language: boolean; voice_name: string | null;
   persona_style: "friendly" | "professional" | "energetic" | "reassuring"; greeting: string | null; missed_call_message: string | null;
   callback_greeting: string | null; welcome_message: string | null; emoji_level: "none" | "light" | "expressive";
-  off_topic_reply: string | null; custom_instructions: string | null; synced_from_calling: boolean; compiled_at: string | null;
+  off_topic_reply: string | null; custom_instructions: string | null; synced_from_calling: boolean; office_sound: boolean; compiled_at: string | null;
 };
 export type Voice = { name: string; display_name: string; descriptor: string; tags: string[] };
 export type Language = { code: string; label: string; native_label: string };
@@ -18,7 +18,7 @@ export function useChannelConfigs(agentId: string | undefined, fresh = false) {
     enabled: Boolean(agentId),
     queryFn: async () => {
       const { data, error } = await supabase.from("channel_configs")
-        .select("agent_id,channel,language,adapt_language,voice_name,persona_style,greeting,missed_call_message,callback_greeting,welcome_message,emoji_level,off_topic_reply,custom_instructions,synced_from_calling,compiled_at")
+        .select("agent_id,channel,language,adapt_language,voice_name,persona_style,greeting,missed_call_message,callback_greeting,welcome_message,emoji_level,off_topic_reply,custom_instructions,synced_from_calling,office_sound,compiled_at")
         .eq("agent_id", agentId!);
       if (error) throw error;
       const rows = (data ?? []) as ChannelConfig[];

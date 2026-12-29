@@ -57,7 +57,7 @@ export const isElevenLabsVoice = (name: string | null | undefined) => Boolean(na
 /** What the engine reads from voice_model: "eltts:{json}" (cascade_config.go). Missing values get the engine's defaults. */
 export function engineVoiceModel(
   settings: ElevenLabsSettings,
-  p: { voice: ElevenLabsVoice; language: string; dictionary: DictionaryRef | null; vocabulary: string[]; fallback: string },
+  p: { voice: ElevenLabsVoice; language: string; dictionary: DictionaryRef | null; vocabulary: string[]; fallback: string; officeSound?: boolean },
 ): string {
   const ex = settings.expressive ?? {};
   const lang = baseLanguage(p.language, settings.language ?? "si");
@@ -73,6 +73,7 @@ export function engineVoiceModel(
     vocab: p.vocabulary,
     end_silence_ms: settings.end_silence_ms, speculative_ms: settings.speculative_ms, min_speech_ms: settings.min_speech_ms,
     barge_in_ms: settings.barge_in_ms, barge_in_level: settings.barge_in_level, turn_timeout_s: settings.turn_timeout,
+    office_sound: p.officeSound || undefined, // off: not sent at all
     fallback: p.fallback,
   })}`;
 }
@@ -237,7 +238,7 @@ export async function applyElevenLabs(db: SupabaseClient, ctx: CompileContext, c
       return null;
     }) : null;
     cfg.business_prompt = prompt;
-    cfg.voice_model = engineVoiceModel(settings, { voice, language, dictionary, vocabulary: vocabulary(ctx), fallback });
+    cfg.voice_model = engineVoiceModel(settings, { voice, language, dictionary, vocabulary: vocabulary(ctx), fallback, officeSound: ctx.calling?.office_sound === true });
   } catch (e) {
     error = (e as Error).message.slice(0, 500);
     provider = "gemini";

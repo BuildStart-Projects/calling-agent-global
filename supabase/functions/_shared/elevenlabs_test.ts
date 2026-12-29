@@ -116,6 +116,10 @@ Deno.test("compile: the local voice, the Gemini switch, and a problem that must 
     assert(/^PROMPT Rs 1,500.*පන්සීය.*\{\{x\}\}\n\nSINHALA\n\nSpeak Sinhala in script\.$/s.test(c.business_prompt), c.business_prompt);
     assert(!/\d/.test(c.greeting_message));
     assertEquals(c.tools, ["t"]);
+    assert(!c.voice_model.includes("office_sound")); // off: exactly what was sent before
+    const on = cfg();
+    await applyElevenLabs(fakeDb({ platform_settings: [settings], prompt_templates: templates }).db, ctx({ calling: { language: "si-LK", voice_name: "el:yasiru", office_sound: true } }), "PROMPT", on);
+    assertEquals(JSON.parse(on.voice_model.slice(6)).office_sound, true);
     assertEquals(f.writes.map(([t, v]) => [t, v.sync_error]), [["elevenlabs_agents", null]]);
   } finally {
     if (key === undefined) Deno.env.delete("ELEVENLABS_API_KEY"); else Deno.env.set("ELEVENLABS_API_KEY", key);
