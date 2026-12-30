@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { toast } from "sonner";
 import { formatDistanceToNow, format } from "date-fns";
-import { AlertTriangle, Bot, Loader2, Pause, Phone, PhoneIncoming, PhoneMissed, PhoneOutgoing, Play, User } from "lucide-react";
+import { AlertTriangle, Bot, Download, Loader2, Pause, Phone, PhoneIncoming, PhoneMissed, PhoneOutgoing, Play, User } from "lucide-react";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
 import { PageBody, PageHeader } from "@/components/common/PageHeader";
@@ -14,6 +15,7 @@ import { cn } from "@/lib/utils";
 import { OwnerContactButton } from "./OwnerContact";
 import { CallbackForCall, ScheduledCallbacks } from "./ScheduledCallbacks";
 import { CallResults } from "@/features/results/links";
+import { downloadRecording, recordingFileName, recordingUrl } from "./recording";
 
 type Call = {
   id: string; direction: "inbound" | "outbound" | "auto-callback"; caller_number: string | null; started_at: string | null; duration_seconds: number;
@@ -137,7 +139,7 @@ function CallDetail({ call }: { call: Call }) {
             <p className="mt-2 text-xs">Add the correct information in Knowledge so your agent gets it right next time.</p>
           </div>
         )}
-        {call.recording_key && !call.recording_expired_at && <RecordingPlayer callId={call.id} />}
+        {call.recording_key && !call.recording_expired_at && <RecordingPlayer callId={call.id} fileName={recordingFileName(call.contact?.name ?? call.caller_number, call.started_at)} />}
         {call.recording_expired_at && <p className="rounded-lg border border-dashed px-3 py-2 text-xs text-muted-foreground">The recording and transcript were deleted after your plan's retention period. The summary is kept.</p>}
         {merged.length > 0 && (
           <div className="space-y-2">
@@ -155,23 +157,18 @@ function CallDetail({ call }: { call: Call }) {
   );
 }
 
-function RecordingPlayer({ callId }: { callId: string }) {
+function RecordingPlayer({ callId, fileName }: { callId: string; fileName: string }) {
   const [url, setUrl] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [playing, setPlaying] = useState(false);
+  const [downloading, setDownloading] = useState(false);
   const [audio] = useState(() => new Audio());
   useEffect(() => () => { audio.pause(); if (url?.startsWith("blob:")) URL.revokeObjectURL(url); }, [audio, url]);
   const toggle = async () => {
     if (playing) { audio.pause(); setPlaying(false); return; }
     if (!url) {
       setLoading(true);
-      const { data: { session } } = await supabase.auth.getSession();
-      const base = `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/recording-proxy?call_id=${callId}`;
-      const headers = { Authorization: `Bearer ${session?.access_token}`, apikey: import.meta.env.VITE_SUPABASE_ANON_KEY };
-      let src: string | null = null;
-      const res = await fetch(base, { headers });
-      if (res.ok && res.headers.get("content-type")?.includes("application/json")) src = (await res.json()).url ?? null;
-      else if (res.ok) src = URL.createObjectURL(await res.blob());
+      const src = await recordingUrl(callId);
       setLoading(false);
       if (!src) return;
       setUrl(src);
@@ -181,10 +178,27 @@ function RecordingPlayer({ callId }: { callId: string }) {
     await audio.play();
     setPlaying(true);
   };
+  const download = async () => {
+    setDownloading(true);
+    try {
+      await downloadRecording(callId, fileName);
+    } catch (e) {
+      console.error("recording download failed", e);
+      toast.error("Couldn't download the recording. Please try again.");
+    } finally {
+      setDownloading(false);
+    }
+  };
   return (
-    <button onClick={toggle} className="flex w-full items-center gap-3 rounded-xl border bg-card p-3 text-left hover:bg-muted/50">
-      <span className="flex h-10 w-10 items-center justify-center rounded-full bg-primary text-primary-foreground">{loading ? <Loader2 className="h-4 w-4 animate-spin" /> : playing ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4" />}</span>
-      <span className="text-sm font-medium">Call recording</span>
-    </button>
+    <div className="flex items-center rounded-xl border bg-card">
+      <button onClick={toggle} className="flex min-w-0 flex-1 items-center gap-3 rounded-l-xl p-3 text-left hover:bg-muted/50">
+        <span className="flex h-10 w-10 items-center justify-center rounded-full bg-primary text-primary-foreground">{loading ? <Loader2 className="h-4 w-4 animate-spin" /> : playing ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4" />}</span>
+        <span className="text-sm font-medium">Call recording</span>
+      </button>
+      <button type="button" onClick={download} disabled={downloading} title="Download MP3" aria-label={downloading ? "Preparing the MP3" : "Download the recording as MP3"}
+        className="mx-2 flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-muted-foreground hover:bg-muted hover:text-foreground disabled:pointer-events-none">
+        {downloading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
+      </button>
+    </div>
   );
 }
