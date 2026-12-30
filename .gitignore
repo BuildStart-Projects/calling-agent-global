@@ -27,3 +27,8 @@ Thumbs.db
 
 # Logs
 *.log
+
+# Voice samples and working copies of playbooks (local only)
+resources/**/*.mp3
+resources/**/*.wav
+resources/playbook_*.md
