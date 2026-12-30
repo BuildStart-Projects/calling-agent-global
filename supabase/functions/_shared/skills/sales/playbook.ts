@@ -124,7 +124,7 @@ export function renderPlaybookBlock(raw: unknown, maxChars = 3500): string {
 // summarised. The drafted playbook stays saved and comes back when the file is removed.
 
 export type PlaybookFile = { filename: string; content: string; uploaded_at: string };
-export const PLAYBOOK_FILE_MAX = 30_000; // characters; the whole text is part of every call's and chat's instructions
+export const PLAYBOOK_FILE_MAX = 35_000; // characters; the whole text is part of every call's and chat's instructions
 
 /** The uploaded file, or null when there is none. */
 export function playbookFile(blueprint: Record<string, any> | null | undefined): PlaybookFile | null {

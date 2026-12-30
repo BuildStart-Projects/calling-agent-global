@@ -208,7 +208,7 @@ Deno.test("edits: spaces, deleted lines, a miscounted line, limits", () => {
   assertEquals(text([{ line: 5, old: "Hair  colour costs", new: "Colour costs" }]), FILE.replace("Hair colour costs", "Colour costs"), "found in the only line that has it");
   assertEquals(text([{ line: 2, old: "Greet warmly.", new: "" }]), FILE.replace("- Greet warmly.\n", ""), "no empty bullet is left");
   assertEquals(text([{ after: 0, text: "First" }, { line: 3, old: "two hours", new: "one hour" }, { line: 3, old: "two hours", new: "one hour" }]), "First\n" + FILE.replace("two hours", "one hour"));
-  assertThrows(() => text([{ after: 1, text: "x".repeat(30_000) }]), Error, "too long");
+  assertThrows(() => text([{ after: 1, text: "x".repeat(35_000) }]), Error, "too long");
   assertThrows(() => text([{ line: 3, old: "", new: "x" }])); assertThrows(() => text([{ line: 6, old: "nothing", new: "x" }]));
   const draft = playbookDoc({ sales_playbook: { customer_types: [{ name: "A", how_to_spot: "", problems: ["p"], pitch_points: ["x"] }], discovery_questions: ["q"], objections: [{ objection: "o", answer: "a" }], proof: [], offer: "10% off", next_step: { action: "pay", how: "" }, never_say: [], meta: { status: "approved" } } })!;
   const line = (t: string) => draft.lines.findIndex((l) => l.text === t) + 1, next = editPlaybook(draft, [{ line: line("10% off"), old: "10% off", new: "" }, { line: line("a"), old: "a", new: "" }, { line: line("q"), old: "q", new: "Why?" }]).value as any;

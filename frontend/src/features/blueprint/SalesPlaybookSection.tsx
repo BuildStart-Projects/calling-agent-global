@@ -33,7 +33,7 @@ const PART_TITLE: Record<PlaybookPart, string> = {
 
 const lines = (s: string) => s.split("\n").map((x) => x.trim()).filter(Boolean);
 
-const FILE_MAX = 30_000; // characters, same as PLAYBOOK_FILE_MAX in the sales-playbook function
+const FILE_MAX = 35_000; // characters, same as PLAYBOOK_FILE_MAX in the sales-playbook function
 
 /** Uploads a .md file as the playbook. The text is sent exactly as it is in the file. */
 function UploadButton({ agentId, label, variant = "outline", disabled, onDone }: { agentId: string; label: string; variant?: "outline" | "ghost"; disabled?: boolean; onDone: () => void }) {

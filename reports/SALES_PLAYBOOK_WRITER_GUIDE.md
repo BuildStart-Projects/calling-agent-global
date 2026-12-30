@@ -106,7 +106,7 @@ A playbook may describe what **the product** can do for its customers. Keep that
 
 ## 7. Structure of the file
 
-Use exactly these sections. Leave a section out if there is nothing special to say in it. Aim for 6,000 to 10,000 characters. (The limit is 30,000, but every character is sent on every call, and a shorter playbook is followed better.)
+Use exactly these sections. Leave a section out if there is nothing special to say in it. Aim for 6,000 to 10,000 characters. (The limit is 35,000, but every character is sent on every call, and a shorter playbook is followed better.)
 
 ```markdown
 # <Business name>: sales playbook
