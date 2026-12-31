@@ -20,6 +20,8 @@ export type Blueprint = {
   sales_playbook?: { customer_types?: unknown[]; meta?: { status?: string } } & Record<string, unknown>;
   /** Sales agents: the owner's own playbook file, used instead of sales_playbook while it is there. */
   sales_playbook_file?: { filename: string; content: string; uploaded_at: string };
+  /** Local voice, with a playbook file: may answer with common sense while it plays the caller's staff in a demo (elevenlabs.ts). Set in the database only. */
+  demo_answers?: boolean;
 };
 
 export type KnowledgeSnapshot = {

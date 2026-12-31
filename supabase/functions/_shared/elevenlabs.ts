@@ -190,6 +190,8 @@ async function ensureDictionary(db: SupabaseClient, settings: ElevenLabsSettings
  * The calling prompt for the local voice. The model's text is spoken as it is, so the output rules come last.
  * Sinhala: every price carries its Sinhala words, so the model copies them instead of working them out. An uploaded sales
  * playbook stays as written; its amounts are listed after the prompt.
+ * Agents with demo_answers (set in the database, off for everyone else) play the caller's own staff in their playbook's demo:
+ * the very last part lets them answer with common sense there, and only there.
  */
 async function localPrompt(db: SupabaseClient, ctx: CompileContext, callingPrompt: string, language: string, sinhala: boolean): Promise<string> {
   const ownFile = ctx.skills.main.skill.playbook?.ownFile(ctx.blueprint) ?? null;
@@ -199,6 +201,9 @@ async function localPrompt(db: SupabaseClient, ctx: CompileContext, callingPromp
   if (!rules.trim()) throw new Error("The template elevenlabs.voice_output_rules is missing");
   const name = ctx.languages?.get(language) ?? new Intl.DisplayNames(["en"], { type: "language" }).of(language) ?? language;
   parts.push(render(rules, { language_name: name, sinhala }));
+  if (ownFile && ctx.blueprint.demo_answers === true) {
+    parts.push(render((await template(db, "elevenlabs.demo_answers")).body, { business_name: ctx.blueprint.business?.name || "your own company" }));
+  }
   return parts.map((p) => p.trim()).filter(Boolean).join("\n\n");
 }
 

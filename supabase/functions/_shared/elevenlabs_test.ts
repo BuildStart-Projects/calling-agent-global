@@ -121,6 +121,19 @@ Deno.test("compile: the local voice, the Gemini switch, and a problem that must 
     await applyElevenLabs(fakeDb({ platform_settings: [settings], prompt_templates: templates }).db, ctx({ calling: { language: "si-LK", voice_name: "el:yasiru", office_sound: true } }), "PROMPT", on);
     assertEquals(JSON.parse(on.voice_model.slice(6)).office_sound, true);
     assertEquals(f.writes.map(([t, v]) => [t, v.sync_error]), [["elevenlabs_agents", null]]);
+
+    // Common-sense answers in the playbook's demo: only with both the switch and an own playbook file, as the very last part.
+    const file = { filename: "p.md", content: "# Demo", uploaded_at: "2026-12-31T00:00:00Z" };
+    const demoText = { key: "elevenlabs.demo_answers", active: true, body: "DEMO, never for {{business_name}}." };
+    const promptOf = async (blueprint: Record<string, unknown>) => {
+      const c = cfg();
+      await applyElevenLabs(fakeDb({ platform_settings: [settings], prompt_templates: [...templates, demoText] }).db, ctx({ blueprint: { business: { name: "Acme" }, ...blueprint } }), "PROMPT", c);
+      return c.business_prompt as string;
+    };
+    const plain = await promptOf({ sales_playbook_file: file });
+    assertEquals(plain, "PROMPT\n\nSINHALA\n\nSpeak Sinhala in script.");
+    for (const off of [{ demo_answers: true }, { demo_answers: false, sales_playbook_file: file }, { demo_answers: "true", sales_playbook_file: file }]) assertEquals(await promptOf(off), plain);
+    assertEquals(await promptOf({ demo_answers: true, sales_playbook_file: file }), `${plain}\n\nDEMO, never for Acme.`);
   } finally {
     if (key === undefined) Deno.env.delete("ELEVENLABS_API_KEY"); else Deno.env.set("ELEVENLABS_API_KEY", key);
   }
