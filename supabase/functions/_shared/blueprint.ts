@@ -22,6 +22,8 @@ export type Blueprint = {
   sales_playbook_file?: { filename: string; content: string; uploaded_at: string };
   /** Local voice, with a playbook file: may answer with common sense while it plays the caller's staff in a demo (elevenlabs.ts). Set in the database only. */
   demo_answers?: boolean;
+  /** Local voice: keeps greeting over a "hello" and goes on by herself after a greeting that asks nothing (Go server, opening.go). Set in the database only. */
+  natural_opening?: boolean;
 };
 
 export type KnowledgeSnapshot = {

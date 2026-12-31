@@ -120,6 +120,10 @@ Deno.test("compile: the local voice, the Gemini switch, and a problem that must 
     const on = cfg();
     await applyElevenLabs(fakeDb({ platform_settings: [settings], prompt_templates: templates }).db, ctx({ calling: { language: "si-LK", voice_name: "el:yasiru", office_sound: true } }), "PROMPT", on);
     assertEquals(JSON.parse(on.voice_model.slice(6)).office_sound, true);
+    assert(!on.voice_model.includes("natural_opening")); // the same: only for agents that have it
+    const opening = cfg();
+    await applyElevenLabs(fakeDb({ platform_settings: [settings], prompt_templates: templates }).db, ctx({ blueprint: { business: { name: "Acme" }, natural_opening: true } }), "PROMPT", opening);
+    assertEquals(JSON.parse(opening.voice_model.slice(6)), { ...JSON.parse(c.voice_model.slice(6)), natural_opening: true });
     assertEquals(f.writes.map(([t, v]) => [t, v.sync_error]), [["elevenlabs_agents", null]]);
 
     // Common-sense answers in the playbook's demo: only with both the switch and an own playbook file, as the very last part.
