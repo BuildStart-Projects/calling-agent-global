@@ -28,10 +28,11 @@ import { AddSkillSheet } from "@/features/skills/AddSkillSheet";
 import { VoiceEditor } from "@/features/setup/VoiceEditor";
 import { ConnectPanel } from "@/features/setup/ConnectPanel";
 import { setupPath } from "@/features/setup/SetupShell";
+import { ScheduleTab } from "@/features/schedule/ScheduleTab";
 import { OverviewTab } from "./OverviewTab";
 import { SkillsTab } from "./SkillsTab";
 
-const TABS = [["", "Overview"], ["knowledge", "What she knows"], ["skills", "Skills"], ["voice", "Voice"], ["connect", "Connect"]] as const;
+const TABS = [["", "Overview"], ["knowledge", "What she knows"], ["skills", "Skills"], ["voice", "Voice"], ["connect", "Connect"], ["schedule", "Schedule"]] as const;
 
 export default function AgentPage() {
   const { id = "", tab = "" } = useParams(), navigate = useNavigate();
@@ -69,6 +70,7 @@ export default function AgentPage() {
           {failed ? <LoadError what="this agent" onRetry={() => { void setup.refetch(); void knowledge.refetch(); }} />
             : tab === "voice" ? <VoiceEditor key={id} agentId={id} inSetup={false} />
             : tab === "connect" ? <div className="mx-auto max-w-4xl"><ConnectPanel key={id} agentId={id} blocked={inSetup(agent) && data?.setup.blocking.length ? `First add ${data.setup.blocking.map((m) => m.label).join(" and ")}.` : null} /></div>
+            : tab === "schedule" ? <ScheduleTab key={id} agent={agent} canChange={canChange} />
             : tab === "skills" ? <SkillsTab agent={agent} data={data} k={k} canChange={canChange} onCard={setOpen} onAdd={setAdding} />
             : <OverviewTab agent={agent} data={data} k={k} canChange={canChange} onCard={setOpen} onAdd={setAdding} onTest={() => navigate(setupPath(id, "test"))} />}
         </div>

@@ -105,6 +105,8 @@ async function teardownAgent(db: SupabaseClient, agent: Record<string, any>) {
   await engine.deleteAgentConfig(agent.id).catch(() => null);
   await db.from("agents").update({ status: "paused", pause_reason: "user", wa_status: "not_connected", wa_jid: null, engine_session_id: null }).eq("id", agent.id);
   await db.from("campaigns").update({ status: "cancelled" }).eq("agent_id", agent.id).in("status", ["draft", "scheduled", "running", "paused"]);
+  await db.from("call_schedules").update({ status: "cancelled", finished_at: new Date().toISOString() }).eq("agent_id", agent.id).eq("status", "active");
+  await db.from("scheduled_numbers").update({ status: "cancelled" }).eq("agent_id", agent.id).eq("status", "waiting");
 }
 
 /** Removes every object under `prefix` (folders are listed recursively). */
