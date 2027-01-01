@@ -54,6 +54,7 @@ export default function AgentPage() {
         <AgentDot agent={agent} className="h-8 w-8 text-sm" />
         <AgentName key={agent.name} agent={agent} />
         <AgentStatus agent={agent} />
+        {!agent.messaging_enabled && <span title="WhatsApp messages are switched off" className="whitespace-nowrap rounded-full bg-muted px-2.5 py-0.5 text-xs font-medium text-muted-foreground">Calls only</span>}
         <div className="ml-auto flex flex-wrap items-center gap-2">
           <AddMenu agentId={id} skills={data?.skills ?? []} onCard={setOpen} onSkill={canChange ? () => setAdding("") : undefined} />
           <Button size="sm" variant="outline" onClick={() => setHistory(true)}><History className="mr-1 h-4 w-4" />History</Button>

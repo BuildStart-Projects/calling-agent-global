@@ -14,6 +14,8 @@ export type AgentSummary = {
   status: "draft" | "ready" | "live" | "paused";
   wa_status: "not_connected" | "qr" | "connected" | "logged_out";
   wa_phone: string | null;
+  /** Off: calls only, no WhatsApp message goes out. */
+  messaging_enabled: boolean;
   pause_reason?: "user" | "no_credits" | "admin" | "cycle_ended" | null;
   created_at: string;
 };
@@ -40,7 +42,7 @@ export function useAgents() {
     queryFn: async () => {
       const { data, error } = await supabase
         .from("agents")
-        .select("id,name,color,status,pause_reason,wa_status,wa_phone,created_at,skills:agent_skills(skill_key,role,enabled,enabled_at)")
+        .select("id,name,color,status,pause_reason,wa_status,wa_phone,messaging_enabled,created_at,skills:agent_skills(skill_key,role,enabled,enabled_at)")
         .eq("workspace_id", workspace!.id)
         .order("created_at", { ascending: true });
       if (error) throw error;

@@ -1,7 +1,7 @@
 // Applies a campaign call result to its target: completes it, or schedules a retry / final no-answer message.
 import { claimContact, getMarket } from "./entitlements.ts";
 import type { SupabaseClient } from "npm:@supabase/supabase-js@2";
-import { engine } from "./engine.ts";
+import { engine, messagesOn } from "./engine.ts";
 import { agentProfile, fillVars, firstName, type Schedule } from "./campaigns.ts";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -28,7 +28,7 @@ export async function onCampaignCall(db: SupabaseClient, agent: Record<string, a
   }
   await db.from("campaign_targets").update({ status: result === "failed" ? "failed" : result, last_call_id: callId, locked_at: null }).eq("id", t.id);
   const msg = s.no_answer_message;
-  if (result !== "failed" && t.campaign.channel !== "landline" && msg?.enabled && msg.text && !t.final_message_sent && agent.engine_session_id && agent.wa_status === "connected") {
+  if (result !== "failed" && t.campaign.channel !== "landline" && msg?.enabled && msg.text && messagesOn(agent) && !t.final_message_sent && agent.engine_session_id && agent.wa_status === "connected") {
     try {
       // Local packages: the follow-up counts as a contact; skip it if the contact limit is reached (global: always allowed).
       if (!t.contact_id || !(await claimContact(db, agent.workspace_id, t.contact_id, "campaign_follow_up"))) {

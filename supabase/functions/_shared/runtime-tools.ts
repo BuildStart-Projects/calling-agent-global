@@ -1,7 +1,7 @@
 // Runtime tools used by the Messaging Agent (JSON actions) and the Calling Agent (Gemini Live tool.invoke).
 // Business rules are enforced here, server-side; tools are always scoped to the agent.
 import type { SupabaseClient } from "npm:@supabase/supabase-js@2";
-import { engine } from "./engine.ts";
+import { engine, messagesOn } from "./engine.ts";
 import { FIXED, fill } from "./fixed-messages.ts";
 import { isCampaignOutcome, loadAgentSkills, skillTool, type AgentSkills } from "./skills/registry.ts";
 import { notify } from "./notify.ts";
@@ -178,11 +178,11 @@ async function ownerContact(db: SupabaseClient, workspaceId: string): Promise<st
   return (data?.owner_phone_e164 as string | null) ?? null;
 }
 
-/** The agent's own WhatsApp session, else another connected one on the account (live agents first). */
+/** The agent's own WhatsApp session, else another connected one on the account (live agents first). Never one with messages off. */
 async function alertSender(db: SupabaseClient, workspaceId: string, agent: Record<string, any>): Promise<string | null> {
-  if (agent.engine_session_id && agent.wa_status === "connected") return agent.engine_session_id as string;
+  if (messagesOn(agent) && agent.engine_session_id && agent.wa_status === "connected") return agent.engine_session_id as string;
   const { data } = await db.from("agents").select("engine_session_id,status").eq("workspace_id", workspaceId)
-    .eq("wa_status", "connected").not("engine_session_id", "is", null);
+    .eq("wa_status", "connected").eq("messaging_enabled", true).not("engine_session_id", "is", null);
   const rows = (data ?? []).sort((a, b) => Number(b.status === "live") - Number(a.status === "live"));
   return (rows[0]?.engine_session_id as string | undefined) ?? null;
 }

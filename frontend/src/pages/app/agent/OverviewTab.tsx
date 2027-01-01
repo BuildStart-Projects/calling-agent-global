@@ -1,10 +1,12 @@
 // One thing to do next, and the checklist per skill.
 import { Link } from "react-router-dom";
-import { ArrowRight, BellRing, Building2, CheckCircle2, Circle, MessageSquareText, Sparkles } from "lucide-react";
+import { ArrowRight, BellRing, Building2, CheckCircle2, Circle, Loader2, MessageCircle, MessageCircleOff, MessageSquareText, Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Switch } from "@/components/ui/switch";
 import { cn } from "@/lib/utils";
 import { inSetup, type AgentSummary } from "@/features/agents/useAgents";
+import { useAgentControl } from "@/features/agents/useAgentControl";
 import { minutesFor, type AgentSetup, type SetupGroup } from "@/features/agents/useAgentSetup";
 import type { CardId, OpenCard } from "@/features/knowledge/cards";
 import type { Knowledge } from "@/features/knowledge/useAgentKnowledge";
@@ -44,6 +46,7 @@ export function OverviewTab(p: Props) {
           {next.to ? <Button asChild><Link to={next.to}>{next.button}<ArrowRight className="ml-1 h-4 w-4" /></Link></Button> : <Button onClick={next.run}>{next.button}<ArrowRight className="ml-1 h-4 w-4" /></Button>}
         </div>
       )}
+      <MessagesSwitch agent={agent} canChange={canChange} />
       <div className="grid gap-4 lg:grid-cols-2">
         {data.setup.groups.map((g) => <GroupCard key={g.key} g={g} agentId={agent.id} onCard={onCard} onAdd={canChange ? onAdd : undefined} />)}
         {canChange && offered.map((s) => (
@@ -56,6 +59,22 @@ export function OverviewTab(p: Props) {
       </div>
       <button onClick={onTest} className="inline-flex items-center gap-2 text-sm text-muted-foreground hover:text-foreground"><MessageSquareText className="h-4 w-4" />Try her in a test chat</button>
     </div>
+  );
+}
+
+/** Off: she only takes and makes calls. */
+function MessagesSwitch({ agent, canChange }: { agent: AgentSummary; canChange: boolean }) {
+  const { busy, control } = useAgentControl(), on = agent.messaging_enabled;
+  return (
+    <section className="flex items-center gap-4 rounded-2xl border bg-card p-5 shadow-soft">
+      <span className={cn("flex h-10 w-10 shrink-0 items-center justify-center rounded-xl", on ? "bg-accent text-accent-foreground" : "bg-muted text-muted-foreground")}>{on ? <MessageCircle className="h-5 w-5" /> : <MessageCircleOff className="h-5 w-5" />}</span>
+      <div className="min-w-0 flex-1">
+        <p className="font-semibold" id="messages-label">WhatsApp messages</p>
+        <p className="text-sm text-muted-foreground">{on ? "She replies to messages and writes after a missed call." : "Off. She sends no WhatsApp messages. Calls work as usual, and you can still write to customers from the Inbox."}</p>
+      </div>
+      {busy && <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />}
+      <Switch checked={on} disabled={!canChange || busy !== null} aria-labelledby="messages-label" onCheckedChange={(v) => void control(agent, v ? "messages_on" : "messages_off")} />
+    </section>
   );
 }
 

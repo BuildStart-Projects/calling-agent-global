@@ -10,6 +10,7 @@ import { callingTools } from "./skills/core-tools.ts";
 import type { AgentSkill } from "./skills/registry.ts";
 import type { PromptCtx } from "./skills/types.ts";
 import { discountOf, discountVars, lowestPrice } from "./discounts.ts";
+import { messagesOn } from "./engine.ts";
 
 const DAY_ORDER = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
 const DAY_LABEL: Record<string, string> = { mon: "Mon", tue: "Tue", wed: "Wed", thu: "Thu", fri: "Fri", sat: "Sat", sun: "Sun" };
@@ -330,7 +331,7 @@ export function engineConfig(c: CompileContext, callingPrompt: string): AgentCon
     business_prompt: callingPrompt,
     greeting_message: c.calling?.greeting ?? "",
     callback_greeting: c.calling?.callback_greeting ?? "",
-    fallback_message: c.calling?.missed_call_message ?? "",
+    fallback_message: messagesOn(c.agent) ? c.calling?.missed_call_message ?? "" : "", // empty: the engine calls back without a message
     voice_model: c.calling?.voice_name ?? "Aoede",
     voice_enabled: live && !paused && c.agent.calling_enabled && !localBlocked,
     auto_answer: true,

@@ -2,7 +2,7 @@
 import { isServiceOrCron } from "../_shared/cron.ts";
 import { serveHandler, HttpError, json, log } from "../_shared/http.ts";
 import { serviceClient } from "../_shared/supabase.ts";
-import { engine } from "../_shared/engine.ts";
+import { engine, messagesOn } from "../_shared/engine.ts";
 import { runMessagingTurn } from "../_shared/messaging-agent.ts";
 import { chargeUsage, hasCredits } from "../_shared/credits.ts";
 import { claimContact, getMarket, localState } from "../_shared/entitlements.ts";
@@ -62,7 +62,7 @@ async function handleConversation(db: Db, b: { conversation_id: string; agent_id
   const skipReason =
     ws.status !== "active" ? "workspace_suspended" :
     agent.status !== "live" ? "agent_not_live" :
-    !agent.messaging_enabled ? "messaging_disabled" :
+    !messagesOn(agent) ? "messaging_disabled" :
     agent.wa_status !== "connected" || !agent.engine_session_id ? "whatsapp_disconnected" :
     paused ? "ai_paused" : null;
   if (skipReason) return finish(db, b.queue_ids, "skipped", skipReason);
@@ -89,6 +89,10 @@ async function handleConversation(db: Db, b: { conversation_id: string; agent_id
     conversationId: convo.id, history: ordered.map((m) => ({ direction: m.direction, sender: m.sender, tool_events: m.tool_events, text: m.type !== "text" && !m.text ? `[customer sent a ${m.type}]` : m.text })),
     summary: convo.summary, isFirstContact: !convo.welcomed, channel: "whatsapp",
   });
+
+  // Switched off while she was writing: nothing goes out any more.
+  const { data: now } = await db.from("agents").select("messaging_enabled").eq("id", agent.id).maybeSingle();
+  if (now && !messagesOn(now)) return finish(db, b.queue_ids, "skipped", "messaging_disabled");
 
   const sent = await sendLong(agent.engine_session_id, to, result.reply);
   await db.from("messages").insert({

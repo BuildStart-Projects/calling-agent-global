@@ -50,6 +50,10 @@ async function call<T>(method: string, path: string, body?: unknown, timeoutMs =
   }
 }
 
+/** The owner's switch "WhatsApp messages" (agents.messaging_enabled). Off: nothing is sent from this agent's number, to customers
+ *  or to the owner, except what a person writes in the Inbox. Calls don't look at it. */
+export const messagesOn = (agent: { messaging_enabled?: boolean | null }) => agent.messaging_enabled !== false;
+
 export const engine = {
   putAgentConfig: (agentId: string, cfg: AgentConfigPayload) => call<{ business_id: string }>("PUT", `/api/v1/agent-configs/${agentId}`, cfg),
   deleteAgentConfig: (agentId: string) => call("DELETE", `/api/v1/agent-configs/${agentId}`),

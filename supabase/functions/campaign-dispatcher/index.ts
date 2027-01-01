@@ -2,7 +2,7 @@
 import { serveHandler, HttpError, json, log } from "../_shared/http.ts";
 import { serviceClient } from "../_shared/supabase.ts";
 import { isServiceOrCron } from "../_shared/cron.ts";
-import { engine } from "../_shared/engine.ts";
+import { engine, messagesOn } from "../_shared/engine.ts";
 import { speakableCall } from "../_shared/elevenlabs.ts";
 import { hasCredits } from "../_shared/credits.ts";
 import { claimContact, getMarket, localState, type LocalState } from "../_shared/entitlements.ts";
@@ -89,7 +89,7 @@ serveHandler("campaign-dispatcher", async (req, { requestId }) => {
         const vars = { business_name: profile.name, first_name: firstName(t.name) || t.variables?.first_name || "", ...(t.variables ?? {}) };
 
         // Optional heads-up message, then dial after the lead time.
-        if (!landline && s.pre_call_message?.enabled && !t.pre_call_sent_at && t.attempts === 0) {
+        if (!landline && s.pre_call_message?.enabled && messagesOn(agent) && !t.pre_call_sent_at && t.attempts === 0) {
           try {
             // Local: the heads-up message counts as a contact; skip it (the call still goes ahead) if the limit is reached.
             const allowed = market === "global" || (Boolean(t.contact_id) && await claimContact(db, c.workspace_id, t.contact_id, "campaign_pre_call"));
