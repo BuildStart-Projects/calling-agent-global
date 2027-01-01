@@ -78,7 +78,7 @@ export default function AgentsPage() {
                 <div className="mt-4 flex flex-wrap gap-2">
                   {inSetup(a) ? <Button size="sm" asChild><Link to={`/app/agents/${a.id}/setup`}>Continue setup</Link></Button> : <Button size="sm" variant="outline" asChild><Link to={`/app/agents/${a.id}`}>Open</Link></Button>}
                   {a.status === "live" && <Button size="sm" variant="outline" onClick={() => setConfirmPause(a)} disabled={busy === a.id}><Pause className="mr-1 h-3.5 w-3.5" />Pause</Button>}
-                  {a.status === "paused" && <Button size="sm" onClick={() => control(a, "resume")} disabled={busy === a.id}>{busy === a.id ? <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" /> : <Play className="mr-1 h-3.5 w-3.5" />}Resume</Button>}
+                  {a.status === "paused" && a.pause_reason !== "disconnected" && <Button size="sm" onClick={() => control(a, "resume")} disabled={busy === a.id}>{busy === a.id ? <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" /> : <Play className="mr-1 h-3.5 w-3.5" />}Resume</Button>}
                   {a.wa_status === "connected"
                     ? canDelete && <Button size="sm" variant="outline" className="text-destructive hover:text-destructive" onClick={() => setConfirmDisconnect(a)} disabled={busy === a.id}><Unplug className="mr-1 h-3.5 w-3.5" />Disconnect WhatsApp</Button>
                     : !inSetup(a) && <Button size="sm" variant="outline" asChild><Link to={`/app/agents/${a.id}/connect`}><Smartphone className="mr-1 h-3.5 w-3.5" />Connect WhatsApp</Link></Button>}
@@ -122,7 +122,7 @@ export default function AgentsPage() {
             <DialogTitle className="pt-2">Your WhatsApp number was successfully disconnected</DialogTitle>
             <DialogDescription>
               {disconnected?.agent.wa_phone ? `${disconnected.agent.wa_phone} is no longer linked to ${disconnected.agent.name}.` : `${disconnected?.agent.name} is no longer linked to WhatsApp.`}
-              {disconnected?.paused ? " The agent is paused until you connect WhatsApp again." : ""}
+              {disconnected?.paused ? " She goes live again as soon as you connect a number." : ""}
             </DialogDescription>
           </DialogHeader>
           <DialogFooter className="sm:justify-center">

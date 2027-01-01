@@ -12,9 +12,10 @@ import { useAgentKnowledge } from "@/features/knowledge/useAgentKnowledge";
 import { refreshAgent } from "@/features/agents/useAgentSetup";
 import { LandlineCard } from "@/features/local/LocalUsage";
 
-type Status = { state: "not_connected" | "qr" | "connecting" | "connected" | "expired"; qr?: string; phone?: string };
+type Status = { state: "not_connected" | "qr" | "connecting" | "connected" | "expired"; qr?: string; phone?: string; live?: boolean; why?: string };
 
-/** The QR code, then Go live: the last step of setup and the Connect tab of the agent page. `blocked`: why she can't go live yet. */
+/** The QR code. Once a number is linked she goes live by herself; "Go live" is only there when something stopped that.
+ *  The last step of setup and the Connect tab of the agent page. `blocked`: why she can't go live yet. */
 export function ConnectPanel({ agentId: id, blocked }: { agentId: string; blocked?: string | null }) {
   const navigate = useNavigate();
   const qc = useQueryClient();
@@ -35,15 +36,16 @@ export function ConnectPanel({ agentId: id, blocked }: { agentId: string; blocke
       if (!alive.current) return;
       if (Date.now() - startedAt.current > 180_000 && s.state !== "connected") { setStatus({ state: "expired" }); return; }
       setStatus(s);
-      if (s.state === "connected") { qc.invalidateQueries({ queryKey: ["knowledge", id] }); qc.invalidateQueries({ queryKey: ["agents"] }); return; }
+      if (s.state === "connected") { if (s.live) setLive(true); refreshAgent(qc, id); return; }
     } catch { /* keep polling */ }
     if (alive.current) timer.current = window.setTimeout(poll, 2000);
   }, [id, qc]);
 
   useEffect(() => {
-    if (k?.agent.wa_status === "connected") setStatus({ state: "connected", phone: k.agent.wa_phone ?? undefined });
+    if (k?.agent.wa_status === "connected") setStatus((s) => ({ ...(s?.state === "connected" ? s : {}), state: "connected", phone: k.agent.wa_phone ?? undefined }));
     // A live agent without WhatsApp (the landline agent after a disconnect) still needs the QR step, not the "live" screen.
     if (k?.agent.status === "live" && k.agent.wa_status === "connected") setLive(true);
+    if (k?.agent.status === "paused") setLive(false);
   }, [k?.agent.wa_status, k?.agent.wa_phone, k?.agent.status]);
   useEffect(() => {
     alive.current = true;
@@ -87,7 +89,7 @@ export function ConnectPanel({ agentId: id, blocked }: { agentId: string; blocke
           <motion.div key="connected" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} className="flex flex-col items-center rounded-3xl border bg-card p-10 text-center">
             <motion.div initial={{ scale: 0 }} animate={{ scale: 1 }} transition={{ type: "spring", stiffness: 260 }}><CheckCircle2 className="h-14 w-14 text-brand-500" /></motion.div>
             <h2 className="mt-4 text-2xl font-semibold">Connected as {status.phone}</h2>
-            <p className="mt-2 max-w-md text-muted-foreground">{blocked ?? "Everything's ready. Go live to start answering calls and messages."}</p>
+            <p className="mt-2 max-w-md text-muted-foreground">{blocked ?? status.why ?? (k?.agent.status === "paused" ? "She's paused. Go live when you want her to answer calls and messages." : "Everything's ready. Go live to start answering calls and messages.")}</p>
             <Button size="lg" className="mt-6 bg-brand-gradient text-white shadow-glow hover:opacity-95" onClick={goLive} disabled={goingLive || Boolean(blocked)}>{goingLive && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}Go live</Button>
           </motion.div>
         ) : (
@@ -120,6 +122,7 @@ export function ConnectPanel({ agentId: id, blocked }: { agentId: string; blocke
               <div className="mt-8 flex gap-3 rounded-xl bg-muted/60 p-4 text-sm">
                 <Info className="mt-0.5 h-4 w-4 shrink-0 text-info" />
                 <ul className="space-y-1 text-muted-foreground">
+                  <li>She goes live as soon as the number is linked. You can pause her anytime.</li>
                   <li>Your AI will answer calls and messages on this number, and can place campaign calls from it.</li>
                   <li>Keep your phone online at least every few days so it stays linked.</li>
                   <li>Messages you send from your phone pause the AI for that chat.</li>

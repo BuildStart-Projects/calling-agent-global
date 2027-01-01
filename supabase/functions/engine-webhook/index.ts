@@ -13,6 +13,7 @@ import { render, template } from "../_shared/templating.ts";
 import { handoff, notify } from "../_shared/runtime-tools.ts";
 import { applyCallbackResult } from "../_shared/callback-results.ts";
 import { applyConfirmationResult } from "../_shared/confirmations.ts";
+import { liveOnConnect } from "../_shared/live-on-connect.ts";
 import { applyScheduledResult } from "../_shared/call-schedules.ts";
 import { outcomeFromTools } from "../_shared/skills/registry.ts";
 import { loadCompileContext, knowledgeBlocks } from "../_shared/compiler.ts";
@@ -121,6 +122,8 @@ async function onSession(db: Db, agent: Record<string, any>, env: Env) {
   if ((state === "logged_out" && stale) || (state === "deleted" && stale && agent.engine_session_id)) return;
   if (state === "open") {
     await db.from("agents").update({ wa_status: "connected", wa_jid: env.data.jid, wa_phone: phoneFromJid(env.data.jid) ?? agent.wa_phone, engine_session_id: env.session_id, wa_connected_at: new Date().toISOString() }).eq("id", agent.id);
+    // A number was just connected (not only the engine reconnecting one): she goes live by herself.
+    if (agent.wa_status !== "connected") background(liveOnConnect(db, agent.id));
   } else if (state === "logged_out") {
     await db.from("agents").update({ wa_status: "logged_out" }).eq("id", agent.id);
     await notify(db, agent.workspace_id, "whatsapp", "WhatsApp disconnected", `${agent.name} was logged out of WhatsApp. Reconnect to keep answering customers.`, `/app/agents/${agent.id}/connect`);

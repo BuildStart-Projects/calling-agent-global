@@ -16,7 +16,7 @@ export type AgentSummary = {
   wa_phone: string | null;
   /** Off: calls only, no WhatsApp message goes out. */
   messaging_enabled: boolean;
-  pause_reason?: "user" | "no_credits" | "admin" | "cycle_ended" | null;
+  pause_reason?: "user" | "no_credits" | "admin" | "cycle_ended" | "disconnected" | null;
   created_at: string;
 };
 

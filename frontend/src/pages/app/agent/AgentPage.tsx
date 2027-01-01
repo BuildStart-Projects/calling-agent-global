@@ -1,7 +1,7 @@
 // One agent: overview, what she knows, skills, voice and connection.
 import { useState } from "react";
 import { Link, NavLink, useNavigate, useParams } from "react-router-dom";
-import { Bot, Check, History, Loader2, Pause, Pencil, Play } from "lucide-react";
+import { Bot, Check, History, Loader2, Pause, Pencil, Play, Smartphone } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
@@ -60,7 +60,8 @@ export default function AgentPage() {
           <Button size="sm" variant="outline" onClick={() => setHistory(true)}><History className="mr-1 h-4 w-4" />History</Button>
           {inSetup(agent) && <Button size="sm" variant="outline" asChild><Link to={`/app/agents/${id}/setup`}>Continue setup</Link></Button>}
           {agent.status === "live" && <Button size="sm" variant="outline" disabled={busy !== null} onClick={() => setPausing(true)}><Pause className="mr-1 h-3.5 w-3.5" />Pause</Button>}
-          {agent.status === "paused" && <Button size="sm" variant="outline" disabled={busy !== null} onClick={() => void control(agent, "resume")}>{busy ? <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" /> : <Play className="mr-1 h-3.5 w-3.5" />}Resume</Button>}
+          {agent.status === "paused" && agent.pause_reason === "disconnected" && <Button size="sm" variant="outline" asChild><Link to={`/app/agents/${id}/connect`}><Smartphone className="mr-1 h-3.5 w-3.5" />Connect WhatsApp</Link></Button>}
+          {agent.status === "paused" && agent.pause_reason !== "disconnected" && <Button size="sm" variant="outline" disabled={busy !== null} onClick={() => void control(agent, "resume")}>{busy ? <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" /> : <Play className="mr-1 h-3.5 w-3.5" />}Resume</Button>}
         </div>
       </div>
       <nav className="mt-4 flex shrink-0 gap-1 overflow-x-auto border-b px-4 sm:px-6 lg:px-8" aria-label="Agent">

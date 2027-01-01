@@ -6,6 +6,7 @@ import { engine } from "../_shared/engine.ts";
 import { compileAgent } from "../_shared/compile-agent.ts";
 import { notify } from "../_shared/runtime-tools.ts";
 import { isLandlineAgent } from "../_shared/landline.ts";
+import { liveOnConnect } from "../_shared/live-on-connect.ts";
 
 const Body = z.object({ agent_id: z.string().uuid(), action: z.enum(["start", "status", "regenerate", "disconnect", "remove"]) });
 
@@ -56,11 +57,12 @@ async function disconnect(db: any, agent: Record<string, any>, workspaceId: stri
       throw new HttpError(502, "engine_unreachable", "Couldn't disconnect WhatsApp right now. Please try again in a moment.");
     }
   }
-  // Without WhatsApp a live agent has nothing to answer, so it's paused, except the landline agent (it keeps answering the landline).
+  // Without WhatsApp a live agent has nothing to answer, so it's paused until a number is connected again, except the landline agent
+  // (it keeps answering the landline).
   const pause = agent.status === "live" && !(await isLandlineAgent(db, workspaceId, agent.id));
   await db.from("agents").update({
     wa_status: "not_connected", wa_jid: null, wa_phone: null, engine_session_id: null,
-    ...(pause ? { status: "paused", pause_reason: "user" } : {}),
+    ...(pause ? { status: "paused", pause_reason: "disconnected" } : {}),
   }).eq("id", agent.id);
   const number = agent.wa_phone ? ` (${agent.wa_phone})` : "";
   await notify(db, workspaceId, "whatsapp", "WhatsApp disconnected", `${agent.name}'s WhatsApp number${number} was disconnected. Connect WhatsApp again to answer customers there.`, `/app/agents/${agent.id}/connect`);
@@ -84,7 +86,7 @@ async function currentStatus(db: any, agent: Record<string, any>, workspaceId: s
       await db.from("agents").update({ wa_status: "connected", wa_jid: s.jid, wa_phone: phone, wa_connected_at: new Date().toISOString(), engine_session_id: s.id }).eq("id", agent.id);
       await notify(db, workspaceId, "whatsapp", "WhatsApp connected", `${agent.name} is linked to ${phone}.`, `/app/agents/${agent.id}/test`);
     }
-    return { state: "connected", phone };
+    return { state: "connected", phone, ...(await liveOnConnect(db, agent.id)) };
   }
   if (s.state === "qr" && s.qr) return { state: "qr", qr: s.qr };
   if (s.state === "logged_out") return { state: "expired" };
