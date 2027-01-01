@@ -58,6 +58,8 @@ export default function CallsPage() {
     if (!wanted) return;
     void supabase.from("calls").select("*, contact:contacts(name)").eq("id", wanted).maybeSingle().then(({ data: c }) => { if (c) setOpen(c as Call); setParams({}, { replace: true }); });
   }, [wanted, setParams]);
+  // The open call follows the list, so a recording or summary that arrives a moment later appears without opening it again.
+  const shown = open && (data?.find((c) => c.id === open.id) ?? open);
   const hasLandline = useMemo(() => (data ?? []).some((c) => c.channel === "landline"), [data]);
   const rows = useMemo(() => (data ?? []).filter((c) => (filter === "all" || c.direction === filter) && (channel === "all" || (c.channel ?? "whatsapp") === channel)), [data, filter, channel]);
 
@@ -105,7 +107,7 @@ export default function CallsPage() {
       </PageBody>
       <Sheet open={Boolean(open)} onOpenChange={(o) => !o && setOpen(null)}>
         <SheetContent className="w-full overflow-y-auto sm:max-w-lg">
-          {open && <CallDetail call={open} />}
+          {shown && <CallDetail call={shown} />}
         </SheetContent>
       </Sheet>
     </>
@@ -163,20 +165,29 @@ function RecordingPlayer({ callId, fileName }: { callId: string; fileName: strin
   const [playing, setPlaying] = useState(false);
   const [downloading, setDownloading] = useState(false);
   const [audio] = useState(() => new Audio());
-  useEffect(() => () => { audio.pause(); if (url?.startsWith("blob:")) URL.revokeObjectURL(url); }, [audio, url]);
+  useEffect(() => () => audio.pause(), [audio]); // only on closing: pausing when the link arrives would stop the first play
+  useEffect(() => () => { if (url?.startsWith("blob:")) URL.revokeObjectURL(url); }, [url]);
   const toggle = async () => {
     if (playing) { audio.pause(); setPlaying(false); return; }
-    if (!url) {
-      setLoading(true);
-      const src = await recordingUrl(callId);
+    try {
+      if (!url) {
+        setLoading(true);
+        const src = await recordingUrl(callId);
+        if (!src) throw new Error("Recording not available");
+        setUrl(src);
+        audio.src = src;
+      }
+      audio.onended = () => setPlaying(false);
+      await audio.play();
+      setPlaying(true);
+    } catch (e) {
+      if (e instanceof DOMException && e.name === "AbortError") return; // closed while it was still loading
+      console.error("recording playback failed", e);
+      setUrl(null); // the link may have expired: the next click gets a new one
+      toast.error("Couldn't play the recording. Please try again.");
+    } finally {
       setLoading(false);
-      if (!src) return;
-      setUrl(src);
-      audio.src = src;
     }
-    audio.onended = () => setPlaying(false);
-    await audio.play();
-    setPlaying(true);
   };
   const download = async () => {
     setDownloading(true);

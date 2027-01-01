@@ -164,7 +164,7 @@ Deno.serve({ port: PORT }, async (req) => {
     console.log(`[mock] dial ${body.phone} ref=${body.client_ref ?? "-"} greeting="${body.greeting ?? ""}"`);
     return json({ call_id: callId, callId, id: callId, status: "ringing" });
   }
-  if ((r = m(/^\/sessions\/([^/]+)\/calls\/([^/]+)\/recording$/))) return json({ url: `http://localhost:${PORT}/__recordings/${r[2]}.wav`, expires_in_seconds: 900 });
+  if ((r = m(/^\/agents\/([^/]+)\/calls\/([^/]+)\/recording$/))) return json({ url: `http://localhost:${PORT}/__recordings/${r[2]}.wav`, expires_in_seconds: 900 });
 
   return json({ error: "not found" }, 404);
 });

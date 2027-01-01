@@ -71,8 +71,9 @@ export const engine = {
     if (!res.ok) throw new HttpError(502, `engine_${res.status}`, "Couldn't download media.");
     return { bytes: new Uint8Array(await res.arrayBuffer()), mime: res.headers.get("content-type") ?? "application/octet-stream" };
   },
-  recordingUrl: (sid: string, callId: string) => `${base()}/api/v1/sessions/${sid}/calls/${callId}/recording`,
-  presignRecording: (sid: string, callId: string) => call<{ url: string; expires_in_seconds?: number }>("GET", `/api/v1/sessions/${sid}/calls/${callId}/recording?presign=1`),
+  /** By agent, not by session: recordings also open while the agent's WhatsApp is disconnected. */
+  recordingUrl: (agentId: string, callId: string) => `${base()}/api/v1/agents/${agentId}/calls/${callId}/recording`,
+  presignRecording: (agentId: string, callId: string) => call<{ url: string; expires_in_seconds?: number }>("GET", `/api/v1/agents/${agentId}/calls/${callId}/recording?presign=1`),
   // Landline (reports/LOCAL_INTEGRATION.md §7). Routes exist only when the engine runs with LANDLINE_ENABLED=true.
   /** Outbound landline call on the agent's line. 409 line_busy / line_not_accepting, 400 invalid_phone (only +94). */
   startLandlineCall: (p: { agent_id: string; phone: string; client_ref?: string; greeting?: string; context?: string; max_call_seconds?: number }) =>

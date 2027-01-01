@@ -44,9 +44,7 @@ serveHandler("engine-webhook", async (req, { requestId }) => {
       case "call.completed": await onCallCompleted(db, agent, env); break;
       case "call.missed": await onCallMissed(db, agent, env); break;
       case "call.ended": await onCallEnded(db, agent, env); break;
-      case "recording.ready":
-        await db.from("calls").update({ recording_key: env.data.recording_key ?? env.data.recording_url ?? null }).eq("engine_call_id", env.data.call_id);
-        break;
+      case "recording.ready": await onRecordingReady(db, agent, env); break;
     }
     await db.from("engine_events").update({ processed_at: new Date().toISOString() }).eq("event_id", env.event_id);
   } catch (e) {
@@ -58,6 +56,14 @@ serveHandler("engine-webhook", async (req, { requestId }) => {
   log("engine-webhook", requestId, { event: env.event, agent: agent.id, ...(env.event.startsWith("call.") ? callLog(env.data) : {}) });
   return json(req, { ok: true });
 });
+
+/** Puts the recording on its call. It may arrive before the call itself: the database then keeps it until the call is saved. */
+async function onRecordingReady(db: Db, agent: Record<string, any>, env: Env) {
+  const key = env.data.recording_key ?? env.data.recording_url;
+  if (!key || !env.data.call_id) return;
+  const { error } = await db.rpc("link_recording", { p_call_id: env.data.call_id, p_agent_id: agent.id, p_key: key });
+  if (error) throw new Error(`recording not linked: ${error.message}`); // the engine sends it again
+}
 
 // ───────────────────────── helpers ─────────────────────────
 /** What is worth logging about a call event: enough to match it with the engine's own log (by call_id). No phone numbers. */
