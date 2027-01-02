@@ -3,7 +3,7 @@
 import { useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { format } from "date-fns";
-import { KeyRound, Loader2, Phone, Plus, RefreshCw } from "lucide-react";
+import { KeyRound, Loader2, Phone, Plus, RefreshCw, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -264,7 +264,7 @@ export function LocalAccountPanel({ workspaceId, agents, planId }: { workspaceId
           onClick={() => run("limits", { action: "edit_cycle_limits", call_minutes: limits.call_minutes, wa_contacts: limits.wa_contacts, note: limits.note.trim() }, "Cycle limits updated").then((ok) => ok && setLimits({ note: "" }))}>Save cycle limits</Button>
       </Card>
 
-      {pkgWithLandline && (
+      {(pkgWithLandline || d.landline) && (
         <Card title={<span className="flex items-center gap-2"><Phone className="h-4 w-4" />Landline</span>}>
           {d.landline && !line ? (
             <div className="space-y-2">
@@ -284,6 +284,10 @@ export function LocalAccountPanel({ workspaceId, agents, planId }: { workspaceId
                     <SelectContent>{agents.map((a) => <SelectItem key={a.id} value={a.id}>{a.name}</SelectItem>)}</SelectContent>
                   </Select>
                 )}
+                <Button size="sm" variant="outline" className="text-destructive hover:text-destructive" disabled={Boolean(busy)}
+                  onClick={() => confirm(`Remove ${d.landline!.caller_id} from this account?\n\nThis account stops getting and making landline calls right away. The saved SIP password is deleted. The number is then free, and you can add it to any account.`) &&
+                    run("remove", { action: "remove_landline" }, "Line removed")}>
+                  {busy === "remove" ? <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" /> : <Trash2 className="mr-1.5 h-3.5 w-3.5" />}Remove line</Button>
               </div>
             </div>
           ) : (

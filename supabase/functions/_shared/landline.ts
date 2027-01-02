@@ -1,6 +1,7 @@
 // Landline helpers shared by campaigns, admin and the local-usage flows (reports/LOCAL_INTEGRATION.md §7.4–7.5).
 import type { SupabaseClient } from "npm:@supabase/supabase-js@2";
 import { engine } from "./engine.ts";
+import { HttpError } from "./http.ts";
 import { localState } from "./entitlements.ts";
 
 export type LandlineLine = { id: string; agent_id: string | null; caller_id: string; max_calls: number; enabled: boolean; status: string; outbound_enabled: boolean };
@@ -35,6 +36,18 @@ export async function reloadLandline(db: SupabaseClient, workspaceId?: string): 
   } catch (e) {
     console.log(JSON.stringify({ where: "landline.reload", error: String(e).slice(0, 200) })); // engine without landline: 404, fine
   }
+}
+
+/** Superadmin "Remove line": deletes the account's line with its saved password, so the number can be added to any account. Returns what was removed (never the password), or null.
+ *  Not while a call is on the line: the engine would drop the connection without hanging up properly. */
+export async function removeLine(db: SupabaseClient, workspaceId: string, status: () => Promise<{ calls?: unknown[] }> = engine.landlineStatus) {
+  const { data: line } = await db.from("landline_lines").select("id").eq("workspace_id", workspaceId).maybeSingle();
+  if (!line) return null;
+  const now = await status().catch(() => null); // engine unreachable or without landline: nothing to wait for
+  if (now?.calls?.some((c) => (c as { line_id?: string }).line_id === line.id)) throw new HttpError(409, "line_in_use", "There's a call on this line right now. Remove it when the call has ended.");
+  const { data, error } = await db.from("landline_lines").delete().eq("workspace_id", workspaceId).select("id,agent_id,extension,caller_id,max_calls,enabled").maybeSingle();
+  if (error) throw error;
+  return data ? { id: data.id, agent_id: data.agent_id, extension: data.extension, caller_id: data.caller_id, max_calls: data.max_calls, enabled: data.enabled } : null;
 }
 
 /** Sri Lankan E.164 (the only numbers landline can dial, D21). */

@@ -6,6 +6,7 @@ import { compileAgent } from "../_shared/compile-agent.ts";
 import { stripe } from "../_shared/stripe.ts";
 import { syncCreditPause } from "../_shared/credit-pause.ts";
 import { encryptSecret } from "../_shared/landline-crypto.ts";
+import { removeLine } from "../_shared/landline.ts";
 import { localState } from "../_shared/entitlements.ts";
 import { resumeLocal } from "../_shared/local-usage.ts";
 
@@ -52,6 +53,7 @@ const Body = z.discriminatedUnion("action", [
   z.object({ action: z.literal("set_landline"), workspace_id: z.string().uuid(), landline: Landline }),
   z.object({ action: z.literal("set_landline_agent"), workspace_id: z.string().uuid(), agent_id: z.string().uuid() }),
   z.object({ action: z.literal("test_landline_line"), workspace_id: z.string().uuid() }),
+  z.object({ action: z.literal("remove_landline"), workspace_id: z.string().uuid() }),
   z.object({ action: z.literal("local_account"), workspace_id: z.string().uuid() }),
   z.object({ action: z.literal("adjust_credits"), workspace_id: z.string().uuid(), amount: z.number().refine((v) => v !== 0 && Math.abs(v) <= 100_000), note: z.string().min(3).max(300), expires_days: z.number().int().min(1).max(1825).nullable().optional() }),
   z.object({ action: z.literal("set_workspace_status"), workspace_id: z.string().uuid(), status: z.enum(["active", "suspended"]), note: z.string().max(300).optional() }),
@@ -317,6 +319,14 @@ serveHandler("admin-api", async (req) => {
       await compileAgent(db, body.agent_id, { pushEngine: true }).catch(() => null); // the engine needs its config even without WhatsApp
       await engineReloadLandline();
       await audit("landline.agent", "workspace", ws.id, null, { agent_id: body.agent_id });
+      return json(req, { ok: true });
+    }
+    case "remove_landline": {
+      const ws = await localWorkspace(body.workspace_id);
+      const removed = await removeLine(db, ws.id);
+      if (!removed) throw new HttpError(404, "no_line", "This account has no landline.");
+      await engineReloadLandline(); // the engine signs the extension off
+      await audit("landline.remove", "workspace", ws.id, removed, null);
       return json(req, { ok: true });
     }
     case "test_landline_line": {
