@@ -2,20 +2,21 @@ import { useEffect } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { CalendarCheck, PhoneMissed, Repeat, RotateCcw, Star, UserRoundCheck, Zap, type LucideIcon } from "lucide-react";
 import { callFunction, supabase } from "@/lib/supabase";
+import type { CollectField } from "./collect";
 
 export type Schedule = {
   start_at: string | null; end_at: string | null; window_tz: "contact" | "business"; windows: Record<string, [string, string][]>;
   concurrency: number; gap_seconds: number; daily_cap: number; retries: { max: number; spacing_minutes: number };
   pre_call_message: { enabled: boolean; lead_minutes: number; text: string }; no_answer_message: { enabled: boolean; text: string }; max_call_seconds: number;
 };
-export type Script = { purpose?: string; key_points?: string[]; offer?: string | null; offer_validity?: string | null; questions_to_ask?: string[]; success_definition?: string; collect_fields?: string[]; brief?: string };
+export type Script = { purpose?: string; key_points?: string[]; offer?: string | null; offer_validity?: string | null; questions_to_ask?: string[]; success_definition?: string; collect_fields?: CollectField[] | string[]; brief?: string };
 export type Campaign = {
   id: string; agent_id: string; name: string; goal_type: string; script: Script; opening_line: string | null; status: "draft" | "scheduled" | "running" | "paused" | "completed" | "cancelled";
   pause_reason: string | null; schedule: Schedule; source_summary: Record<string, number>; launched_at: string | null; completed_at: string | null; created_at: string;
   channel?: "whatsapp" | "landline";
 };
 export type Stats = { campaign_id: string; total: number; called: number; answered: number; converted: number; remaining: number; calling: number; unanswered: number; opted_out: number; failed: number };
-export type Target = { id: string; phone_e164: string; name: string | null; status: string; attempts: number; outcome: string | null; outcome_summary: string | null; callback_at: string | null; last_attempt_at: string | null; last_call_id: string | null };
+export type Target = { id: string; phone_e164: string; name: string | null; status: string; attempts: number; outcome: string | null; outcome_summary: string | null; callback_at: string | null; last_attempt_at: string | null; last_call_id: string | null; collected: Record<string, string> | null };
 export type QuickType = "leads_24h" | "missed_callers" | "confirm_tomorrow" | "retry_no_answers" | "win_back" | "follow_up_inquiries" | "feedback";
 export type AddResult = { added: number; invalid: number; duplicates: number; dnc: number };
 
@@ -58,7 +59,7 @@ export function useCampaign(id?: string) {
       const [c, s, t] = await Promise.all([
         supabase.from("campaigns").select("*").eq("id", id!).single(),
         supabase.from("campaign_stats").select("*").eq("campaign_id", id!).maybeSingle(),
-        supabase.from("campaign_targets").select("id,phone_e164,name,status,attempts,outcome,outcome_summary,callback_at,last_attempt_at,last_call_id").eq("campaign_id", id!).order("updated_at", { ascending: false }).limit(1000),
+        supabase.from("campaign_targets").select("id,phone_e164,name,status,attempts,outcome,outcome_summary,callback_at,last_attempt_at,last_call_id,collected").eq("campaign_id", id!).order("updated_at", { ascending: false }).limit(1000),
       ]);
       if (c.error) throw c.error;
       return { campaign: c.data as Campaign, stats: s.data as Stats | null, targets: (t.data ?? []) as Target[] };
@@ -84,6 +85,8 @@ export const PAUSE_REASON: Record<string, string> = {
   user: "Paused by you", no_credits: "Paused — out of credits", agent_offline: "Paused — WhatsApp disconnected", failure_rate: "Paused — too many failed calls", admin: "Paused by BuildStart support",
   cycle_ended: "Paused: package ended", minutes_exhausted: "Paused: call minutes used up", skill_off: "Paused: the Bookings skill is off",
 };
+/** Results that count as converted (the same ones as the campaign_stats view). */
+export const CONVERTED = ["booked", "ordered", "interested"];
 export const OUTCOME_LABEL: Record<string, string> = {
   booked: "Booked", ordered: "Ordered", interested: "Interested", not_interested: "Not interested", callback_requested: "Call back later",
   wrong_number: "Wrong number", do_not_call: "Do not call", unknown: "Answered",

@@ -15,6 +15,8 @@ import { cn } from "@/lib/utils";
 import { supabase } from "@/lib/supabase";
 import { useAuth } from "@/features/auth/AuthProvider";
 import { manage, QUICK, TARGET_LABEL, useCampaign, type AddResult, type Campaign, type Schedule, type Script } from "./api";
+import { collectFields, EXAMPLE, MAX_FIELDS, newField, TYPE_LABEL, type CollectField, type CollectType } from "./collect";
+import { Answer } from "./ResultsTable";
 import { extractNumbers, fromText, IMPORT_ACCEPT, type ImportResult } from "./numbers";
 
 const STEPS = [["message", "Message"], ["audience", "Who to call"], ["schedule", "When"], ["review", "Review & launch"]] as const;
@@ -43,7 +45,7 @@ export default function CampaignEditor() {
         {step === "message" && <MessageStep c={data.campaign} />}
         {step === "audience" && <AudienceStep c={data.campaign} targets={data.targets} />}
         {step === "schedule" && <ScheduleStep c={data.campaign} />}
-        {step === "review" && <ReviewStep c={data.campaign} total={data.stats?.total ?? 0} />}
+        {step === "review" && <ReviewStep c={data.campaign} total={data.stats?.total ?? 0} onChangeAnswers={() => setStep("message")} />}
       </div>
       <div className="fixed inset-x-0 bottom-16 z-20 border-t bg-background/90 backdrop-blur sm:bottom-0 lg:left-64">
         <div className="mx-auto flex max-w-4xl justify-between px-4 py-3 sm:px-6">
@@ -114,6 +116,45 @@ function MessageStep({ c }: { c: Campaign }) {
           <div className="space-y-1.5"><Label htmlFor="success">A call is a success when…</Label><Input id="success" value={s.success_definition ?? ""} onChange={(e) => setS({ ...s, success_definition: e.target.value })} onBlur={() => save({ script: { success_definition: s.success_definition } })} /></div>
         </div>
       )}
+      {hasScript && <CollectCard c={c} />}
+    </div>
+  );
+}
+
+/** What the AI finds out on every call. Each one is a column of the results table. */
+function CollectCard({ c }: { c: Campaign }) {
+  const save = useSave(c);
+  const saved = JSON.stringify(collectFields(c.script.collect_fields));
+  const [fields, setFields] = useState<CollectField[]>(() => JSON.parse(saved));
+  const last = useRef(saved), ours = useRef(new Set([saved]));
+  // A rewritten script brings new suggestions. What was saved from here comes back too, maybe while typing the next one: keep that.
+  useEffect(() => { if (!ours.current.has(saved)) { ours.current.add(saved); last.current = saved; setFields(JSON.parse(saved)); } }, [saved]);
+  const commit = (next: CollectField[]) => {
+    const clean = next.map((f) => ({ ...f, label: f.label.replace(/\s+/g, " ").trim() })).filter((f) => f.label), now = JSON.stringify(clean);
+    if (now === last.current) return;
+    const before = last.current;
+    last.current = now; ours.current.add(now);
+    save({ script: { collect_fields: clean } }).then((ok) => { if (!ok) last.current = before; });
+  };
+  const change = (i: number, patch: Partial<CollectField>) => fields.map((f, n) => (n === i ? { ...f, ...patch } : f));
+  return (
+    <div className="surface p-5">
+      <p className="text-base font-semibold">What should your AI find out on each call?</p>
+      <p className="mt-1 text-sm text-muted-foreground">Your AI asks every person for these, and each one becomes a column in your results table. Keep what you need, and change or remove the rest.</p>
+      <ul className="mt-4 space-y-4 sm:space-y-2">
+        {fields.map((f, i) => (
+          <li key={f.key} className="flex flex-wrap items-center gap-2 sm:flex-nowrap">
+            <Input aria-label={`Detail ${i + 1}`} autoFocus={!f.label} maxLength={60} value={f.label} placeholder="e.g. Delivery address" onChange={(e) => setFields(change(i, { label: e.target.value }))} onBlur={() => commit(fields)} className="min-w-0 basis-full sm:flex-1 sm:basis-0" />
+            <Select value={f.type} onValueChange={(v) => { const next = change(i, { type: v as CollectType }); setFields(next); commit(next); }}>
+              <SelectTrigger aria-label={`Kind of answer for ${f.label || "this detail"}`} className="flex-1 sm:w-44 sm:flex-none"><SelectValue /></SelectTrigger>
+              <SelectContent>{Object.entries(TYPE_LABEL).map(([k, l]) => <SelectItem key={k} value={k}>{l}</SelectItem>)}</SelectContent>
+            </Select>
+            <Button type="button" variant="ghost" size="icon" className="shrink-0" aria-label={`Remove ${f.label || "this detail"}`} onClick={() => { const next = fields.filter((_, n) => n !== i); setFields(next); commit(next); }}><X className="h-4 w-4" /></Button>
+          </li>
+        ))}
+      </ul>
+      {!fields.length && <p className="rounded-lg bg-muted/60 p-3 text-sm text-muted-foreground">Nothing yet. Your results will only show who was interested and a short note.</p>}
+      {fields.length < MAX_FIELDS && <Button type="button" variant="outline" size="sm" className="mt-3" disabled={fields.some((f) => !f.label.trim())} onClick={() => setFields([...fields, newField()])}><Plus className="mr-1 h-4 w-4" />Add a detail</Button>}
     </div>
   );
 }
@@ -320,7 +361,9 @@ function MsgToggle({ title, hint, on, text, onToggle, onText }: { title: string;
 }
 
 // ───────── Step 4: review ─────────
-function ReviewStep({ c, total }: { c: Campaign; total: number }) {
+function ReviewStep({ c, total, onChangeAnswers }: { c: Campaign; total: number; onChangeAnswers: () => void }) {
+  const fields = collectFields(c.script.collect_fields);
+  const [right, setRight] = useState(false);
   const nav = useNavigate();
   const { isLocal, local } = useAuth();
   const [consent, setConsent] = useState(false);
@@ -350,11 +393,29 @@ function ReviewStep({ c, total }: { c: Campaign; total: number }) {
         )}
         <Stat label="Calling hours" value={Object.keys(c.schedule.windows ?? {}).length ? `${Object.keys(c.schedule.windows).length} days/week` : "None set"} />
       </div>
+      {c.script.purpose && (
+        <div className="surface p-5">
+          <div className="flex items-start justify-between gap-3">
+            <div><p className="text-base font-semibold">Your results will look like this</p><p className="mt-1 text-sm text-muted-foreground">{fields.length ? "Your AI asks every person for these details and fills in one row after each call." : "You haven't asked for any details, so you'll only see who was interested and a short note."}</p></div>
+            <Button variant="outline" size="sm" className="shrink-0" onClick={onChangeAnswers}>Change</Button>
+          </div>
+          {fields.length > 0 && (
+            <div className="mt-4 overflow-x-auto rounded-xl border">
+              <table className="w-full text-left text-sm">
+                <thead className="bg-muted/50 text-xs text-muted-foreground"><tr><th className="whitespace-nowrap px-4 py-2.5 font-semibold">Contact</th>{fields.map((f) => <th key={f.key} className="whitespace-nowrap px-4 py-2.5 font-semibold">{f.label}</th>)}</tr></thead>
+                <tbody><tr className="opacity-70"><td className="whitespace-nowrap px-4 py-3">Example customer</td>{fields.map((f) => <td key={f.key} className="px-4 py-3"><Answer field={f} value={EXAMPLE[f.type]} /></td>)}</tr></tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
       {problems.length > 0 ? <ul className="space-y-1 rounded-xl bg-warning/10 p-4 text-sm">{problems.map((p) => <li key={p}>• {p}</li>)}</ul> : (
         <div className="surface p-5">
+          {fields.length > 0 && <label className="mb-4 flex items-start gap-3 text-sm"><Checkbox checked={right} onCheckedChange={(v) => setRight(Boolean(v))} className="mt-0.5" />
+            <span>Yes, these are the details I want from each call: {fields.map((f) => f.label).join(", ")}.</span></label>}
           <label className="flex items-start gap-3 text-sm"><Checkbox checked={consent} onCheckedChange={(v) => setConsent(Boolean(v))} className="mt-0.5" />
             <span>I confirm these people are my customers or asked to hear from me, and that calling them is allowed where they live. People who say “don't call me” are removed automatically.</span></label>
-          <Button size="lg" className="mt-4 w-full sm:w-auto" disabled={!consent || busy} onClick={launch}>{busy ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Plus className="mr-2 h-4 w-4" />}{c.status === "paused" ? "Resume campaign" : c.schedule.start_at && new Date(c.schedule.start_at) > new Date() ? "Schedule campaign" : "Launch campaign"}</Button>
+          <Button size="lg" className="mt-4 w-full sm:w-auto" disabled={!consent || (fields.length > 0 && !right) || busy} onClick={launch}>{busy ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Plus className="mr-2 h-4 w-4" />}{c.status === "paused" ? "Resume campaign" : c.schedule.start_at && new Date(c.schedule.start_at) > new Date() ? "Schedule campaign" : "Launch campaign"}</Button>
         </div>
       )}
     </div>

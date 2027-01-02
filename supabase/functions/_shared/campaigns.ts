@@ -3,6 +3,7 @@ import type { SupabaseClient } from "npm:@supabase/supabase-js@2";
 import { parsePhoneNumberFromString, type CountryCode } from "npm:libphonenumber-js@1.12.10/max";
 import { render, template } from "./templating.ts";
 import { campaignOutcomes, loadAgentSkills } from "./skills/registry.ts";
+import { collectFields, collectLines } from "./campaign-fields.ts";
 
 // Primary timezone per calling country (fallback: business timezone). Multi-zone countries use their most populous zone.
 const COUNTRY_TZ: Record<string, string> = {
@@ -72,7 +73,7 @@ export async function renderCampaignContext(db: SupabaseClient, campaign: Record
     offer: s.offer ?? "", offer_validity: s.offer_validity ?? "",
     questions: (s.questions_to_ask ?? []).join("; "),
     success_definition: s.success_definition ?? "the customer's need is understood and the next step is agreed",
-    collect: (s.collect_fields ?? []).join(", "),
+    collect: collectLines(collectFields(s.collect_fields)),
     contact_vars: known,
     campaign_outcomes: campaignOutcomes(skills).join(" | "),
     also_wants: skills.helpers.map((h) => h.skill.customerWants).filter(Boolean).join(" or "),

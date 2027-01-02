@@ -8,6 +8,7 @@ import { requireGate } from "../_shared/entitlements.ts";
 import { render, template } from "../_shared/templating.ts";
 import { landlineFor } from "../_shared/landline.ts";
 import { agentProfile, fillVars, firstName, normalizePhone, platformSetting, quickAudience, renderCampaignContext, type AudienceRow, type QuickType, type Schedule } from "../_shared/campaigns.ts";
+import { collectFields } from "../_shared/campaign-fields.ts";
 import { loadAgentSkills, missingCampaignSkill } from "../_shared/skills/registry.ts";
 import { spokenStyleNotes } from "../_shared/spoken-style.ts";
 
@@ -94,7 +95,7 @@ serveHandler("campaign-manage", async (req) => {
         if (channel === "landline") await requireLandline();
       }
       if (body.patch.schedule || body.patch.channel) patch.schedule = await sanitizeSchedule({ ...campaign!.schedule, ...(body.patch.schedule ?? {}) }, channel);
-      if (body.patch.script) patch.script = { ...campaign!.script, ...body.patch.script };
+      if (body.patch.script) patch.script = { ...campaign!.script, ...body.patch.script, ...("collect_fields" in body.patch.script ? { collect_fields: collectFields(body.patch.script.collect_fields) } : {}) };
       const { data } = await db.from("campaigns").update(patch).eq("id", campaign!.id).select("*").single();
       return json(req, { campaign: data });
     }
@@ -195,7 +196,7 @@ serveHandler("campaign-manage", async (req) => {
     const t = await template(db, "campaign.script_writer");
     const langName = new Intl.DisplayNames(["en"], { type: "language" }).of(profile.language.split("-")[0]!) ?? "English";
     const system = render(t.body, { industry: profile.industry, business_name: profile.name, brief: brief.replace(/"/g, "'"), goal_type: c.goal_type, language_name: langName, spoken_style_notes: spokenStyleNotes(profile.language, langName, 3) });
-    const res = await aiGenerate({ model: MODELS.orchestrator, messages: [{ role: "system", content: system }, { role: "user", content: "Write the campaign." }], maxTokens: 900, temperature: 0.4 });
+    const res = await aiGenerate({ model: MODELS.orchestrator, messages: [{ role: "system", content: system }, { role: "user", content: "Write the campaign." }], maxTokens: 1200, temperature: 0.4 });
     await chargeUsage(db, { workspaceId: agent.workspace_id, agentId: agent.id, agentKind: "orchestrator", meter: "orchestrator_tokens", usage: res.usage, refType: "campaign", refId: c.id, campaignId: c.id });
     const j = parseJsonObject<Record<string, any>>(res.text);
     if (!j) throw new HttpError(502, "ai_failed", "Couldn't write the script. Try again.");
@@ -203,7 +204,7 @@ serveHandler("campaign-manage", async (req) => {
     const script = {
       purpose: String(j.purpose ?? brief).slice(0, 300), key_points: arr(j.key_points, 4), offer: j.offer ? String(j.offer).slice(0, 200) : null,
       offer_validity: j.offer_validity ? String(j.offer_validity).slice(0, 80) : null, questions_to_ask: arr(j.questions_to_ask, 3),
-      success_definition: String(j.success_definition ?? "").slice(0, 200), collect_fields: arr(j.collect_fields, 5), brief,
+      success_definition: String(j.success_definition ?? "").slice(0, 200), collect_fields: collectFields((Array.isArray(j.collect_fields) ? j.collect_fields : []).slice(0, 6).map((f: any) => ({ label: typeof f === "string" ? f : f?.label, type: f?.type }))), brief,
     };
     // No invented offers: drop an offer the owner's brief doesn't support (any number in the offer must appear in the brief).
     if (script.offer && (script.offer.match(/\d+/g) ?? []).some((n) => !brief.includes(n))) { script.offer = null; script.offer_validity = null; }

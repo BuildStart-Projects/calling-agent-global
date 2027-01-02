@@ -1,6 +1,6 @@
 // Receives signed events from the Go engine (platform = global). See IMPLEMENTATION_PLAN.md §3.2.
 import { fromCtx, madeBefore, origin } from "../_shared/links.ts";
-import { onCampaignCall } from "../_shared/campaign-results.ts";
+import { onCampaignCall, saveAnswers } from "../_shared/campaign-results.ts";
 import { serveHandler, HttpError, json, log } from "../_shared/http.ts";
 import { serviceClient } from "../_shared/supabase.ts";
 import { verifyEngine } from "../_shared/hmac.ts";
@@ -282,6 +282,7 @@ async function onCallCompleted(db: Db, agent: Record<string, any>, env: Env) {
 
   // Summary, claims audit and handoff fallback run after we ack the engine.
   background(summarizeCall(db, agent, contact, call?.id ?? null, d, handoffByTool, callbackByTool));
+  background(saveAnswers(db, agent, d)); // campaign calls: the results table
 }
 
 /** Local packages only: counts the call's seconds (WhatsApp + landline pool) and syncs calling/campaigns. No-op for global. */

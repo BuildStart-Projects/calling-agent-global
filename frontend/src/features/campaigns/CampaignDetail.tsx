@@ -1,18 +1,19 @@
 import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { formatDistanceToNow } from "date-fns";
-import { ArrowLeft, Loader2, Pause, Pencil, Phone, Play, Square } from "lucide-react";
+import { ArrowLeft, Loader2, Pause, Pencil, Play, Square } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Progress } from "@/components/ui/progress";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { cn } from "@/lib/utils";
-import { manage, OUTCOME_LABEL, PAUSE_REASON, STATUS_STYLE, TARGET_LABEL, useCampaign, type Target } from "./api";
+import { CONVERTED, manage, PAUSE_REASON, STATUS_STYLE, useCampaign, type Target } from "./api";
+import { collectFields } from "./collect";
+import { ResultsTable } from "./ResultsTable";
 
 const FILTERS: Array<[string, string, (t: Target) => boolean]> = [
   ["all", "All", () => true],
-  ["converted", "Converted", (t) => ["booked", "ordered", "interested"].includes(t.outcome ?? "")],
+  ["converted", "Converted", (t) => CONVERTED.includes(t.outcome ?? "")],
   ["callback", "Call back", (t) => t.outcome === "callback_requested"],
   ["unanswered", "No answer", (t) => ["no_answer", "busy"].includes(t.status)],
   ["waiting", "Waiting", (t) => ["queued", "notified", "calling"].includes(t.status)],
@@ -36,7 +37,7 @@ export default function CampaignDetail() {
   const done = s ? s.total - s.remaining - s.calling : 0;
   const rows = targets.filter(FILTERS.find(([k]) => k === filter)![2]);
   return (
-    <div className="mx-auto max-w-5xl px-4 pb-16 pt-6 sm:px-6">
+    <div className="mx-auto max-w-6xl px-4 pb-16 pt-6 sm:px-6">
       <Link to="/app/campaigns" className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground"><ArrowLeft className="h-4 w-4" />Campaigns</Link>
       <div className="mt-3 flex flex-col gap-3 sm:flex-row sm:items-center">
         <div className="min-w-0 flex-1">
@@ -67,21 +68,7 @@ export default function CampaignDetail() {
       )}
 
       <div className="mt-8 flex gap-1.5 overflow-x-auto">{FILTERS.map(([k, l, f]) => <button key={k} onClick={() => setFilter(k)} className={cn("whitespace-nowrap rounded-full px-3 py-1.5 text-sm", filter === k ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground")}>{l} <span className="opacity-70">{targets.filter(f).length}</span></button>)}</div>
-      <div className="mt-3 overflow-hidden rounded-xl border bg-card">
-        {rows.length ? rows.map((t) => (
-          <div key={t.id} className="flex flex-col gap-1 border-b px-4 py-3 text-sm last:border-0 sm:flex-row sm:items-center sm:gap-4">
-            <div className="flex min-w-0 flex-1 items-center gap-3">
-              {t.status === "calling" ? <Phone className="h-4 w-4 animate-pulse text-success" /> : <span className="h-4 w-4" />}
-              <div className="min-w-0"><p className="truncate font-medium">{t.name ?? t.phone_e164}</p>{t.name && <p className="tabular text-xs text-muted-foreground">{t.phone_e164}</p>}</div>
-            </div>
-            <div className="sm:w-64">{t.outcome_summary && t.outcome && <p className="line-clamp-2 text-xs text-muted-foreground">{t.outcome_summary}</p>}{t.callback_at && <p className="text-xs text-brand-700 dark:text-brand-300">Call back {new Date(t.callback_at).toLocaleString()}</p>}</div>
-            <div className="flex items-center gap-3 sm:w-56 sm:justify-end">
-              <span className={cn("rounded-full px-2 py-0.5 text-xs", t.outcome && ["booked", "ordered", "interested"].includes(t.outcome) ? "bg-success/10 text-success" : "bg-muted text-muted-foreground")}>{t.outcome && ["completed", "opted_out", "queued"].includes(t.status) ? OUTCOME_LABEL[t.outcome] : TARGET_LABEL[t.status] ?? t.status}</span>
-              <span className="text-xs text-muted-foreground">{t.last_attempt_at ? formatDistanceToNow(new Date(t.last_attempt_at), { addSuffix: true }) : ""}</span>
-            </div>
-          </div>
-        )) : <p className="p-8 text-center text-sm text-muted-foreground">No one here.</p>}
-      </div>
+      <div className="mt-3"><ResultsTable fields={["all", "converted"].includes(filter) ? collectFields(c.script.collect_fields) : []} rows={rows} /></div>
       {c.status !== "draft" && <p className="mt-3 text-xs text-muted-foreground">Recordings and transcripts for each call are in <Link to="/app/calls" className="underline">Calls</Link>.</p>}
 
       <AlertDialog open={confirmStop} onOpenChange={setConfirmStop}>
