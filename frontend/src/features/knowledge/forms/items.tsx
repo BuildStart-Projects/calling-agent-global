@@ -1,6 +1,6 @@
 // Services and products. The same list for every skill; a switch says what can be booked or ordered.
 import { useState } from "react";
-import { Clock, Pencil, Plus, Trash2 } from "lucide-react";
+import { Clock, Pencil, Plus, Search, Trash2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -10,6 +10,7 @@ import { useAuth } from "@/features/auth/AuthProvider";
 import { cn } from "@/lib/utils";
 import { useChanges } from "../useChanges";
 import { formatPrice } from "../format";
+import { searchItems } from "../searchItems";
 import type { CatalogItem } from "../useAgentKnowledge";
 import { Choice, FormBody, SwitchRow, TextField, toNumber, type FormProps } from "./shared";
 
@@ -18,19 +19,34 @@ export const COVERS: Record<string, { column: "bookable" | "orderable"; label: s
   booking: { column: "bookable", label: "Can be booked" }, order: { column: "orderable", label: "Can be ordered" },
 };
 
+/** A short list is seen at once: no search needed. */
+const SEARCH_FROM = 6;
+
 export function ItemsForm({ k, skills, open, onClose }: FormProps) {
   const { save, saving } = useChanges(k.agent.id);
   const [editing, setEditing] = useState<Partial<CatalogItem> | null>(open.add || !k.catalog.length ? {} : null);
+  const [q, setQ] = useState("");
   const covers = skills.filter((s) => s.state !== "off" && COVERS[s.key]).map((s) => COVERS[s.key]!);
   const own = open.skill ? COVERS[open.skill] : undefined;
   if (editing) {
-    return <ItemEditor k={k} item={editing} covers={covers} skill={open.skill ?? undefined} onClose={() => (k.catalog.length && !open.add ? setEditing(null) : onClose())} onSaved={() => (open.add ? onClose() : setEditing(null))} />;
+    return <ItemEditor k={k} item={editing} covers={covers} skill={open.skill ?? undefined} onClose={() => (k.catalog.length && !open.add ? setEditing(null) : onClose())} onSaved={() => { if (open.add) return onClose(); if (!editing.id) setQ(""); setEditing(null); }} />; // a new item is always in view
   }
+  const shown = searchItems(k.catalog, q), searching = Boolean(q.trim());
   return (
     <FormBody onClose={onClose} extra={<Button type="button" onClick={() => setEditing({})}><Plus className="mr-1 h-4 w-4" />Add</Button>}>
+      {(k.catalog.length >= SEARCH_FROM || q) && (
+        <div className="sticky -top-5 z-10 -mx-5 -mt-5 border-b bg-background px-5 py-3">
+          <div className="relative">
+            <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+            <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder={`Search ${k.catalog.length} items by name or price`} className="px-9" aria-label="Search products and services" autoComplete="off" />
+            {q && <button type="button" onClick={() => setQ("")} aria-label="Clear the search" className="absolute right-2 top-1/2 -translate-y-1/2 rounded-md p-1 text-muted-foreground hover:text-foreground"><X className="h-4 w-4" /></button>}
+          </div>
+          {searching && <p className="mt-2 text-xs text-muted-foreground" role="status">{shown.length ? `${shown.length} of ${k.catalog.length}` : `Nothing found for “${q.trim()}”. Try another word.`}</p>}
+        </div>
+      )}
       {own && <p className="text-sm text-muted-foreground">Switch on what {own.column === "bookable" ? "customers can book a time for" : "customers can order"}. She can talk about everything on this list.</p>}
       <ul className="divide-y">
-        {k.catalog.map((c) => (
+        {shown.map((c) => (
           <li key={c.id} className="flex items-center gap-2 py-3 first:pt-0">
             <button type="button" onClick={() => setEditing(c)} className="min-w-0 flex-1 text-left">
               <p className="truncate text-sm font-medium">{c.name}</p>
